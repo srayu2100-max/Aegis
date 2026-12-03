@@ -20,7 +20,8 @@ Document Suitcase and Workspace) as a desktop app that works offline. Built with
 2. When the run is green, open it and download **talio-secure-office-windows** (the `.exe`) and
    **talio-secure-office-mac** (the `.dmg`, for Intel and Apple silicon Macs).
 
-Pushing a tag such as `v1.0.1` does the same and also puts the installers on a GitHub Release of this repository.
+To also put the installers on a GitHub Release, type a release name such as `v1.0.1` in the **Release name** box
+before pressing **Run workflow** (or push a tag of that name).
 
 ## The installers are not signed
 
