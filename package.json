@@ -1,0 +1,29 @@
+{
+  "name": "talio-secure-office",
+  "productName": "Talio Secure Office",
+  "version": "1.0.0",
+  "description": "Talio Secure Office as a desktop app for Windows and Mac, working offline",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "copy-talio": "node scripts/copy-talio.mjs",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "cloud.talioenterprisesuite.secureoffice",
+    "productName": "Talio Secure Office",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "host.js", "package.json"],
+    "extraResources": [{ "from": "talio", "to": "talio" }],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "Talio Secure Office" },
+    "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "category": "public.app-category.productivity", "identity": "-", "hardenedRuntime": false },
+    "dmg": { "title": "Talio Secure Office" }
+  }
+}
