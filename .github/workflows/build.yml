@@ -1,10 +1,16 @@
 # Makes the Windows and Mac installers on GitHub's free build machines.
 #   - Run it by hand: Actions › Build installers › Run workflow. The installers are under the run's "Artifacts".
 #   - Push a tag such as v1.0.1: the same, and the installers are also put on a GitHub Release of this repository.
+#   - Run it by hand with a release name such as v1.0.0: the installers are also put on a GitHub Release of that name.
 #   - A pull request is built too, so a change is checked before it is merged.
 name: Build installers
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Release name, such as v1.0.0 (leave empty for no release)"
+        required: false
+        default: ""
   pull_request:
   push:
     tags: ["v*"]
@@ -41,7 +47,7 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -52,6 +58,7 @@ jobs:
           path: out
           merge-multiple: true
       - run: |
-          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Talio Secure Office $GITHUB_REF_NAME" --notes "Windows: the .exe installer. Mac: the .dmg (Intel and Apple silicon)."
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Talio Secure Office $TAG" --notes "Windows: the .exe installer. Mac: the .dmg (Intel and Apple silicon)."
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release || github.ref_name }}
