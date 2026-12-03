@@ -1,0 +1,57 @@
+# Makes the Windows and Mac installers on GitHub's free build machines.
+#   - Run it by hand: Actions › Build installers › Run workflow. The installers are under the run's "Artifacts".
+#   - Push a tag such as v1.0.1: the same, and the installers are also put on a GitHub Release of this repository.
+#   - A pull request is built too, so a change is checked before it is merged.
+name: Build installers
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cmd: dist:win
+            files: dist/*.exe
+            name: windows
+          - os: macos-latest
+            cmd: dist:mac
+            files: dist/*.dmg
+            name: mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run ${{ matrix.cmd }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: talio-secure-office-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: |
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Talio Secure Office $GITHUB_REF_NAME" --notes "Windows: the .exe installer. Mac: the .dmg (Intel and Apple silicon)."
+        env:
+          GH_TOKEN: ${{ github.token }}
