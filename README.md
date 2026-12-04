@@ -1,7 +1,7 @@
 # Talio Secure Office for Windows and Mac
 
 Talio Secure Office (PdfCraft, WordCraft, GridCraft, DeckCraft, MailCraft, DiagramCraft, NetCraft, NetConfig, OCRX,
-Document Suitcase and Workspace) as a desktop app that works offline. Built with free, open-source tools only:
+Document Suitcase and Workspace) as a desktop app. Built with free, open-source tools only:
 [Electron](https://www.electronjs.org/) and [electron-builder](https://www.electron.build/), on GitHub's free build machines.
 
 ## How it works
@@ -9,10 +9,11 @@ Document Suitcase and Workspace) as a desktop app that works offline. Built with
 - `talio/` is a copy of the built Talio web application from
   [Talio-Enterprise-Suite](https://github.com/srayu2100-max/Talio-Enterprise-Suite) (`bundle.html` and the folders
   it loads). `talio/FROM.json` says which commit it came from.
-- `main.js` opens it in the app's window. The files are served from inside the app, so nothing goes over the network.
-- `host.js` keeps Talio's records on this computer (the app's own storage), in place of Supabase. Nothing is sent to
-  Supabase or Cloudflare. Each computer has its own records: they are not shared between computers.
-- The first time, open **Central administration** on the sign-in page and create the first Central administrator.
+- `main.js` opens it in the app's window. The office apps' files are served from inside the app, so they open
+  without downloading them.
+- Signing in and the records are Talio's own, in your Supabase, the same as on talioenterprisesuite.cloud: the same
+  Central administrator and staff accounts sign in, and the records are shared with the web version. An internet
+  connection is needed.
 
 ## Get the installers
 
