@@ -11,6 +11,10 @@ Document Suitcase and Workspace) as a desktop app. Built with free, open-source 
   it loads). `talio/FROM.json` says which commit it came from.
 - `main.js` opens it in the app's window. The office apps' files are served from inside the app, so they open
   without downloading them.
+- After signing in, the app shows Secure Office only, in its own launcher (Grid / Table, All / Installed / Updates) (Talio checks `window.talioDesktop`, given by `preload.js`).
+- NetConfig's SSH and Telnet sessions connect for real inside its terminal (`terminal.js`, with the open-source
+  [ssh2](https://github.com/mscdex/ssh2) library). The first SSH key a device shows is kept; a changed key is refused
+  until you press **Trust the new key**.
 - Signing in and the records are Talio's own, in your Supabase, the same as on talioenterprisesuite.cloud: the same
   Central administrator and staff accounts sign in, and the records are shared with the web version. An internet
   connection is needed.
