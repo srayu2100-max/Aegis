@@ -49,3 +49,15 @@ Commit the new `talio/`, raise `version` in `package.json`, and build again.
 npm install
 npm start
 ```
+
+## Talio Terminal (add-on)
+
+`terminal-app/` is Talio Terminal, the serial terminal for USB console cables, as its own app for Windows and Mac. It
+shows `talio/netconfig/terminal.html` (so `copy-talio.mjs` refreshes it too), works offline and asks which port to use.
+
+1. On GitHub: **Actions › Build Talio Terminal › Run workflow**.
+2. When the run is green, the installers are on the release **terminal-latest**: `Talio-Terminal-Setup.exe` (Windows)
+   and `Talio-Terminal.dmg` (Mac). Talio's NetConfig › **Install terminal** links to them. That release is not marked
+   Latest, so the Secure Office download is not changed. They are not signed, so each computer warns once, as above.
+
+Run it from the source: `cd terminal-app && npm install && npm start`.
