@@ -15,11 +15,12 @@ Document Suitcase and Workspace) as a desktop app. Built with free, open-source 
 - NetConfig's network tools run from this computer (`nettools.js`, Node's own modules and the computer's own `ping`,
   `tracert`/`traceroute` and `arp`): Ping, Traceroute, Port Scanner, IP Scanner (every device on the network with its
   MAC, name, maker, ping time and open ports, like LanScan), a TFTP server (send firmware, receive config backups, like
-  Tftpd64) and a Syslog server, and Tftpd64's DHCP (off until started), DNS and SNTP servers. Check it with
+  Tftpd64, with an optional allow-list of the devices that may use it) and a Syslog server, and Tftpd64's DHCP (off until started), DNS and SNTP servers. Check it with
   `node scripts/test-nettools.cjs` and `node scripts/test-services.cjs`.
 - NetConfig's SSH and Telnet sessions connect for real inside its terminal (`terminal.js`, with the open-source
   [ssh2](https://github.com/mscdex/ssh2) library). The first SSH key a device shows is kept; a changed key is refused
-  until you press **Trust the new key**.
+  until you press **Trust the new key**. A session can go through a **jump host** (like `ssh -J`), and can turn
+  **old SSH methods** (for older switches and routers) off. Check it with `node scripts/test-terminal.cjs`.
 - Signing in and the records are Talio's own, in your Supabase, the same as on talioenterprisesuite.cloud: the same
   Central administrator and staff accounts sign in, and the records are shared with the web version. An internet
   connection is needed.
