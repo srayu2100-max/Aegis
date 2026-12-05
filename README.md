@@ -12,6 +12,10 @@ Document Suitcase and Workspace) as a desktop app. Built with free, open-source 
 - `main.js` opens it in the app's window. The office apps' files are served from inside the app, so they open
   without downloading them.
 - After signing in, the app shows Secure Office only, in its own launcher (Grid / Table, All / Installed / Updates) (Talio checks `window.talioDesktop`, given by `preload.js`).
+- NetConfig's network tools run from this computer (`nettools.js`, Node's own modules and the computer's own `ping`,
+  `tracert`/`traceroute` and `arp`): Ping, Traceroute, Port Scanner, IP Scanner (every device on the network with its
+  MAC, name, maker, ping time and open ports, like LanScan), a TFTP server (send firmware, receive config backups, like
+  Tftpd64) and a Syslog server. Check it with `node scripts/test-nettools.cjs`.
 - NetConfig's SSH and Telnet sessions connect for real inside its terminal (`terminal.js`, with the open-source
   [ssh2](https://github.com/mscdex/ssh2) library). The first SSH key a device shows is kept; a changed key is refused
   until you press **Trust the new key**.
