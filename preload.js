@@ -12,8 +12,9 @@ ipcRenderer.on("term:end", (_e, id, info) => { const h = open.get(id); if (!h) r
 const nets = new Map();   // job id -> handlers
 const on = (ch, key) => ipcRenderer.on(ch, (_e, id, x) => { const h = nets.get(id); if (h && h[key]) { try { h[key](x); } catch (e) {} } if (key === "end") nets.delete(id); });
 on("net:line", "line"); on("net:port", "port"); on("net:host", "host"); on("net:progress", "progress"); on("net:end", "end");
-const listeners = { tftp: new Set(), syslog: new Set() };
+const listeners = { tftp: new Set(), syslog: new Set(), svc: new Set() };
 ipcRenderer.on("net:tftp", (_e, ev) => { for (const f of listeners.tftp) { try { f(ev); } catch (e) {} } });
+ipcRenderer.on("net:svc", (_e, ev) => { for (const f of listeners.svc) { try { f(ev); } catch (e) {} } });
 ipcRenderer.on("net:syslog", (_e, ev) => { for (const f of listeners.syslog) { try { f(ev); } catch (e) {} } });
 let j = 0;
 const job = (ch) => async (opts, handlers) => {
@@ -50,6 +51,14 @@ contextBridge.exposeInMainWorld("talioDesktop", {
       status: () => ipcRenderer.invoke("net:tftpStatus"), files: () => ipcRenderer.invoke("net:tftpFiles"),
       pickFolder: () => ipcRenderer.invoke("net:pickFolder"),
       onEvent: (f) => { listeners.tftp.add(f); return () => listeners.tftp.delete(f); },
+    },
+    // DHCP, DNS and SNTP servers (like Tftpd64's)
+    services: {
+      status: () => ipcRenderer.invoke("net:svcStatus"),
+      sntpStart: (o) => ipcRenderer.invoke("net:sntpStart", o), sntpStop: () => ipcRenderer.invoke("net:sntpStop"),
+      dnsStart: (o) => ipcRenderer.invoke("net:dnsStart", o), dnsStop: () => ipcRenderer.invoke("net:dnsStop"),
+      dhcpStart: (o) => ipcRenderer.invoke("net:dhcpStart", o), dhcpStop: () => ipcRenderer.invoke("net:dhcpStop"),
+      onEvent: (f) => { listeners.svc.add(f); return () => listeners.svc.delete(f); },
     },
     syslog: {
       start: (o) => ipcRenderer.invoke("net:syslogStart", o), stop: () => ipcRenderer.invoke("net:syslogStop"),
