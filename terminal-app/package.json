@@ -1,0 +1,70 @@
+{
+  "name": "talio-terminal",
+  "productName": "Talio Terminal",
+  "version": "1.0.0",
+  "description": "Talio Terminal, the serial terminal for console cables, as an app for Windows and Mac",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "cloud.talioenterprisesuite.terminal",
+    "productName": "Talio Terminal",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../talio/netconfig/terminal.html",
+        "to": "terminal.html"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Talio-Terminal-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Talio Terminal"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "Talio-Terminal.${ext}"
+    },
+    "dmg": {
+      "title": "Talio Terminal"
+    },
+    "npmRebuild": false
+  }
+}
