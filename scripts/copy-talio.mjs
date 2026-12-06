@@ -12,7 +12,7 @@ if (!existsSync(join(TOP, "bundle.html"))) { console.error(`No bundle.html in ${
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true });
 copyFileSync(join(TOP, "bundle.html"), join(OUT, "index.html"));
 copyFileSync(join(TOP, "cardfonts.js"), join(OUT, "cardfonts.js"));
-for (const d of ["vendor", "i18n", "deckcraft", "gridcraft", "mailcraft", "netconfig", "ocr", "pdfcraft", "wordcraft"])
+for (const d of ["vendor", "i18n", "deckcraft", "gridcraft", "mailcraft", "ocr", "pdfcraft", "wordcraft"])
   if (existsSync(join(TOP, d))) cpSync(join(TOP, d), join(OUT, d), { recursive: true, filter: (s) => !/node_modules|\/src\/|\/target\//.test(s) });
 let commit = ""; try { commit = execSync("git rev-parse HEAD", { cwd: TOP }).toString().trim(); } catch (e) {}
 writeFileSync(join(OUT, "FROM.json"), JSON.stringify({ repository: "srayu2100-max/Talio-Enterprise-Suite", commit, copiedAt: new Date().toISOString() }, null, 2) + "\n");

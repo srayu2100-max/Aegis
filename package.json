@@ -1,7 +1,7 @@
 {
   "name": "talio-secure-office",
   "productName": "Talio Secure Office",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Talio Secure Office as a desktop app for Windows and Mac",
   "private": true,
   "main": "main.js",
@@ -24,12 +24,7 @@
     "files": [
       "main.js",
       "preload.js",
-      "terminal.js",
-      "nettools.js",
-      "package.json",
-      "!**/node_modules/cpu-features/**",
-      "!**/node_modules/**/*.node",
-      "!**/node_modules/**/build/**"
+      "package.json"
     ],
     "extraResources": [
       {
@@ -71,8 +66,5 @@
       "title": "Talio Secure Office"
     },
     "npmRebuild": false
-  },
-  "dependencies": {
-    "ssh2": "^1.17.0"
   }
 }
