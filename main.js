@@ -7,14 +7,10 @@
 // exists on the internet.)
 // Signing in and the records are Talio's own, in the owner's Supabase, exactly as on talioenterprisesuite.cloud
 // (Talio-Enterprise-Suite src/lib/sbhost.ts): the same accounts sign in, and an internet connection is needed.
-// The page is told it is the desktop app (preload.js): it then shows Secure Office only, and NetConfig's SSH and
-// Telnet sessions connect for real (terminal.js), and its network tools (ping, traceroute, port and LAN scans, TFTP and
-// Syslog servers) run from this computer (nettools.js).
-const { app, BrowserWindow, protocol, net, session, shell, dialog } = require("electron");
+// The page is told it is the desktop app (preload.js): it then shows Secure Office only.
+const { app, BrowserWindow, protocol, net, session, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
-const terminal = require("./terminal");
-const nettools = require("./nettools");
 
 const HOST = "secure-office.talio.invalid";
 const START = `https://${HOST}/index.html`;
@@ -59,7 +55,6 @@ function createWindow() {
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, preload: path.join(__dirname, "preload.js") },
   });
   const wc = win.webContents;
-  wc.on("destroyed", () => { terminal.closeFor(wc); nettools.closeFor(wc); });
   // Pages of the app, print previews (about:blank) and opened files (blob:) stay inside the app;
   // any other address (help links, GitHub) opens in the computer's own browser.
   wc.setWindowOpenHandler(({ url }) => {
@@ -72,27 +67,16 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  terminal.register(isApp);
-  nettools.register(isApp);
   // The app's own address is answered from the files inside the app; every other https address goes out as usual.
   protocol.handle("https", (req) => {
     const u = new URL(req.url);
     if (u.hostname === HOST) return serveLocal(u);
     return net.fetch(req, { bypassCustomProtocolHandlers: true });
   });
-  // Copy and paste, full screen, and NetConfig's console cable (serial port). No camera, microphone or location.
-  const ses = session.defaultSession, OK = ["clipboard-read", "clipboard-sanitized-write", "fullscreen", "serial"];
+  // Copy and paste and full screen. No camera, microphone or location.
+  const ses = session.defaultSession, OK = ["clipboard-read", "clipboard-sanitized-write", "fullscreen"];
   ses.setPermissionRequestHandler((wc, perm, done) => done(OK.includes(perm)));
   ses.setPermissionCheckHandler((wc, perm) => OK.includes(perm));
-  ses.setDevicePermissionHandler((d) => d.deviceType === "serial");
-  // A browser shows its own list of serial ports; here the computer's ports are offered in a dialog.
-  ses.on("select-serial-port", (event, ports, wc, done) => {
-    event.preventDefault();
-    if (!ports.length) { dialog.showMessageBox(win, { type: "info", message: "No console cable was found.", detail: "Plug in the USB console cable, then try again." }).then(() => done("")); return; }
-    const names = ports.map((p) => p.displayName || p.portName || p.portId);
-    dialog.showMessageBox(win, { type: "question", message: "Choose the console cable", buttons: [...names, "Cancel"], cancelId: names.length, defaultId: 0 })
-      .then(({ response }) => done(response < ports.length ? ports[response].portId : ""));
-  });
   createWindow();
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
