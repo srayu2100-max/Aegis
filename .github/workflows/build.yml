@@ -61,7 +61,7 @@ jobs:
       # Every file main.js loads must be inside the app (v1.2.0 left out nettools.js and could not start).
       - shell: bash
         run: |
-          A=$(find dist -name app.asar | head -1); L=$(npx --yes @electron/asar list "$A")
+          A=$(find dist -name app.asar | head -1); L=$(npx --yes @electron/asar list "$A" | tr -d '\r' | tr '\\' '/')
           for f in main.js preload.js terminal.js nettools.js; do echo "$L" | grep -qx "/$f" || { echo "::error::$f is not in the app"; exit 1; }; done
       - if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release != '' }}
         shell: bash
