@@ -2,7 +2,9 @@
 #   - Run it by hand: Actions › Build installers › Run workflow. The installers are under the run's "Artifacts".
 #   - Push a tag such as v1.0.1: the same, and the installers are also put on a GitHub Release of this repository.
 #   - Run it by hand with a release name such as v1.0.0: the installers are also put on a GitHub Release of that name.
-#   - A pull request is built too, so a change is checked before it is merged.
+#   - A pull request that changes the app is built for Windows only, so a change is checked before it is merged.
+#     The repository is private, so builds use the account's free monthly minutes, and a Mac minute counts as ten:
+#     the Mac installer is built only for a release or a run by hand.
 #   - With a release, the installers go straight onto the release (a draft until both are on it), not into the run's
 #     Artifacts: the account's free Artifacts storage can be full (5 Dec 2026), and releases don't use it.
 name: Build installers
@@ -14,10 +16,15 @@ on:
         required: false
         default: ""
   pull_request:
+    paths: ["main.js", "preload.js", "package.json", "package-lock.json", "talio/**", ".github/workflows/build.yml"]
   push:
     tags: ["v*"]
 permissions:
   contents: read
+# A newer push to the same pull request stops the older build, so its minutes aren't spent.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   prepare:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
@@ -38,15 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            cmd: dist:win
-            files: dist/*.exe
-            name: windows
-          - os: macos-latest
-            cmd: dist:mac
-            files: dist/*.dmg
-            name: mac
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"windows-latest","cmd":"dist:win","files":"dist/*.exe","name":"windows"}]' || '[{"os":"windows-latest","cmd":"dist:win","files":"dist/*.exe","name":"windows"},{"os":"macos-latest","cmd":"dist:mac","files":"dist/*.dmg","name":"mac"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
