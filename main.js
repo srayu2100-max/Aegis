@@ -52,7 +52,7 @@ function isApp(u) { try { return new URL(u).hostname === HOST; } catch (e) { ret
 function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 900, minHeight: 600, title: "Talio Secure Office", backgroundColor: "#0A1020",
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, preload: path.join(__dirname, "preload.js") },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, preload: path.join(__dirname, "preload.js"), additionalArguments: [`--talio-version=${app.getVersion()}`] },
   });
   const wc = win.webContents;
   // Pages of the app, print previews (about:blank) and opened files (blob:) stay inside the app;
