@@ -24,6 +24,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "talio-licence.cjs",
+      "talio-licence-electron.cjs",
       "package.json"
     ],
     "extraResources": [

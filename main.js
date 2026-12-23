@@ -79,6 +79,10 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler((wc, perm) => OK.includes(perm));
   createWindow();
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  // Talio licence (owner, 23 Dec 2026: "make all the apps communicate with the licence control"): Help › Licence… shows
+  // the licence file's state and loads one; when online the app tells the Licensing Portal it is installed here. Nothing
+  // is locked: Secure Office still signs in with Talio as before (talio-licence.cjs, talio-licence-electron.cjs).
+  try { require("./talio-licence-electron.cjs").attach({ product: "secureoffice", getWindow: () => win }); } catch (e) { console.error("Talio licence:", e); }
 });
 
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
