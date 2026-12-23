@@ -25,6 +25,7 @@ const GRACE_DAYS = 7, WARN_DAYS = 30, DAY = 86400000;
 // Where the licence lives: first the machine's folder (put there by an installer or IT), then the user's own folder
 // (where "Load licence file…" saves it, as an ordinary user may not write the machine's folder).
 function folders() {
+  if (process.env.TALIO_LICENCE_TEST_DIR) return [path.join(process.env.TALIO_LICENCE_TEST_DIR, "machine"), path.join(process.env.TALIO_LICENCE_TEST_DIR, "user")];   // tests only
   const home = os.homedir();
   if (process.platform === "win32") return [path.join(process.env.ProgramData || "C:\\ProgramData", "Talio", "licence"), path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "Talio", "licence")];
   if (process.platform === "darwin") return ["/Library/Application Support/Talio/licence", path.join(home, "Library", "Application Support", "Talio", "licence")];
