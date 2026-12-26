@@ -1,6 +1,8 @@
-# Talio Secure Office for Windows and Mac
+# Aegis for Windows and Mac
 
-Talio Secure Office (PdfCraft, WordCraft, GridCraft, DeckCraft, MailCraft, DiagramCraft, NetCraft, OCRX,
+Aegis was called Talio Secure Office until 26 December 2026. The repository keeps its old name; the app, its installers and its window are called Aegis.
+
+Aegis (PdfCraft, WordCraft, GridCraft, DeckCraft, MailCraft, DiagramCraft, NetCraft, OCRX,
 Document Suitcase and Workspace) as a desktop app. Built with free, open-source tools only:
 [Electron](https://www.electronjs.org/) and [electron-builder](https://www.electron.build/), on GitHub's free build machines.
 
@@ -11,7 +13,7 @@ Document Suitcase and Workspace) as a desktop app. Built with free, open-source 
   it loads). `talio/FROM.json` says which commit it came from.
 - `main.js` opens it in the app's window. The office apps' files are served from inside the app, so they open
   without downloading them.
-- After signing in, the app shows Secure Office only, in its own launcher (Grid / Table, All / Installed / Updates) (Talio checks `window.talioDesktop`, given by `preload.js`).
+- After signing in, the app shows Aegis only, in its own launcher (Grid / Table, All / Installed / Updates) (Talio checks `window.talioDesktop`, given by `preload.js`).
 - Signing in and the records are Talio's own, in your Supabase, the same as on talioenterprisesuite.cloud: the same
   Central administrator and staff accounts sign in, and the records are shared with the web version. An internet
   connection is needed.

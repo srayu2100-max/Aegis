@@ -33,7 +33,7 @@ jobs:
       contents: write
     steps:
       - run: |
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Talio Secure Office $TAG" --notes "Windows: the .exe installer. Mac: the .dmg (Intel and Apple silicon)."
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Aegis $TAG" --notes "Windows: the .exe installer. Mac: the .dmg (Intel and Apple silicon)."
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release || github.ref_name }}

@@ -1,4 +1,4 @@
-// Talio Secure Office for Windows and Mac.
+// Aegis (was Talio Secure Office) for Windows and Mac.
 //
 // The window shows the copy of Talio kept inside the app (folder "talio", copied from the Talio-Enterprise-Suite
 // repository by scripts/copy-talio.mjs). Its files are served at https://secure-office.talio.invalid/ from inside
@@ -43,6 +43,9 @@ async function serveLocal(url) {
 }
 
 // Only one copy of the app runs; opening it again brings the open window forward.
+// Renamed from Talio Secure Office to Aegis (owner, 26 Dec 2026). Electron names its data folder after the product, so
+// the old folder is kept: people stay signed in and keep their settings after updating.
+app.setPath("userData", path.join(app.getPath("appData"), "Talio Secure Office"));
 if (!app.requestSingleInstanceLock()) app.quit();
 let win = null;
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
@@ -51,7 +54,7 @@ function isApp(u) { try { return new URL(u).hostname === HOST; } catch (e) { ret
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1400, height: 900, minWidth: 900, minHeight: 600, title: "Talio Secure Office", backgroundColor: "#0A1020",
+    width: 1400, height: 900, minWidth: 900, minHeight: 600, title: "Aegis", backgroundColor: "#0A1020",
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, preload: path.join(__dirname, "preload.js") },
   });
   const wc = win.webContents;
