@@ -1,0 +1,8 @@
+// What the page may ask of the app, as window.aegis. Files are named by name and folder label, never by path.
+const { contextBridge, ipcRenderer } = require("electron");
+const call = (c) => (...a) => ipcRenderer.invoke(`aegis:${c}`, ...a);
+contextBridge.exposeInMainWorld("aegis", {
+  list: call("list"), names: call("names"), read: call("read"), trash: call("trash"), save: call("save"), pending: call("pending"), newWindow: call("window"), openOther: call("other"), pickFolder: call("folder"),
+  state: (s) => ipcRenderer.send("aegis:state", s), close: () => ipcRenderer.send("aegis:close"),
+  on: (what, f) => { if (["save-close", "save-now", "discard"].includes(what)) ipcRenderer.on(`aegis:${what}`, () => f()); },
+});

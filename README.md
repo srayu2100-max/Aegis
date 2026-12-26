@@ -27,6 +27,11 @@ Document Suitcase and Workspace) as a desktop app. Built with free, open-source 
 To also put the installers on a GitHub Release, type a release name such as `v1.0.1` in the **Release name** box
 before pressing **Run workflow** (or push a tag of that name).
 
+## The offline apps
+
+WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft also come as separate apps that work without
+signing in or internet and save to the computer. See [offline/README.md](offline/README.md).
+
 ## The installers are not signed
 
 Signing certificates cost money, so the installers are not signed. Each computer warns once:
