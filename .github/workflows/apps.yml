@@ -1,0 +1,75 @@
+# Makes the separate apps (offline/): Quill, Sumbook, Stage, PDF, Blueprint and Netprint, for Mac and Windows.
+#   - Publish a release named offline-v<the version in offline/apps.json>: the files are made, tried on a Mac and on
+#     Windows, and then put on that release. Horizon Browser installs and updates the apps from there.
+#   - A pull request that changes offline/ makes and tries two of them.
+name: Build separate apps
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths: ["offline/**", ".github/workflows/apps.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apps-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'offline-v')
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: ${{ fromJSON(github.event_name == 'pull_request' && '["word","pdf"]' || '["word","grid","deck","pdf","diagram","net"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - if: github.event_name == 'release'
+        run: test "$TAG" = "offline-v$(node -p 'require("./offline/apps.json").version')" || { echo "::error::The release must be named offline-v and the version in offline/apps.json"; exit 1; }
+        env: { TAG: "${{ github.event.release.tag_name }}" }
+      - run: npm ci
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -qy nsis zip
+          curl -fsSL -o /tmp/rc.tgz https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  /tmp/rc.tgz" | sha256sum -c
+          mkdir -p "$HOME/rc" && tar xzf /tmp/rc.tgz -C "$HOME/rc" --strip-components 1
+          RCODESIGN="$HOME/rc/rcodesign" node offline/build.mjs --apps ${{ matrix.app }}
+          ls -l dist-offline
+      - uses: actions/upload-artifact@v4
+        with: { name: "app-${{ matrix.app }}", path: "dist-offline/*.*", if-no-files-found: error, retention-days: 2, compression-level: 0 }
+  mac:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-latest, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: bash offline/test-mac.sh files
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "mac-${{ matrix.os }}", path: "shots/*.png", if-no-files-found: ignore, retention-days: 7 }
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - shell: pwsh
+        run: ./offline/test-windows.ps1 files
+        env: { GH_TOKEN: "${{ github.token }}" }
+  attach:
+    if: github.event_name == 'release'
+    needs: [build, mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "app-*", path: files, merge-multiple: true }
+      - run: gh release upload "$TAG" files/*.zip files/*.exe --clobber --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.event.release.tag_name }}" }

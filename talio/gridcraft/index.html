@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GridCraft</title>
+  <title>Sumbook</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f3f3f3; }
     #gridcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -40,11 +40,11 @@
   </style>
 </head>
 <body>
-  <div id="talio_busy" role="status" aria-live="polite"><b>Working, please wait…</b>GridCraft is busy with your last action. It answers again when the job is done; don't close the page.<div class="tb-bar"><i></i></div></div>
+  <div id="talio_busy" role="status" aria-live="polite"><b>Working, please wait…</b>Sumbook is busy with your last action. It answers again when the job is done; don't close the page.<div class="tb-bar"><i></i></div></div>
   <canvas id="gridcraft_canvas"></canvas>
-  <div id="gridcraft_loading" class="tl-wait" role="status" aria-live="polite"><div class="tl-card"><div class="tl-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 15h18M9 4v16M15 4v16"/></svg></div><div class="tl-name">Grid<span>Craft</span></div><div class="tl-what">Spreadsheets</div><div class="tl-bar"><i></i></div><div class="tl-step">Opening GridCraft…</div></div></div>
+  <div id="gridcraft_loading" class="tl-wait" role="status" aria-live="polite"><div class="tl-card"><div class="tl-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 15h18M9 4v16M15 4v16"/></svg></div><div class="tl-name">Sumbook<span></span></div><div class="tl-what">Spreadsheets</div><div class="tl-bar"><i></i></div><div class="tl-step">Opening Sumbook…</div></div></div>
   <script id="talio-splash-js">
-    (() => { const el = document.getElementById("gridcraft_loading"); if (!el) return; const bar = el.querySelector(".tl-bar i"), step = el.querySelector(".tl-step"); let got = 0, total = 0, known = true; step.textContent = "Loading GridCraft…";
+    (() => { const el = document.getElementById("gridcraft_loading"); if (!el) return; const bar = el.querySelector(".tl-bar i"), step = el.querySelector(".tl-step"); let got = 0, total = 0, known = true; step.textContent = "Loading Sumbook…";
       window.__splashFetch = async (u) => { const key = String(u);
         try { if (self.caches) { caches.keys().then(ks => ks.filter(k => k.startsWith("talio-gridcraft-") && k !== "talio-gridcraft-d0493b62843a").forEach(k => caches.delete(k))).catch(() => {});
           const c = await caches.open("talio-gridcraft-d0493b62843a"), hit = await c.match(key); if (hit) return hit;
@@ -53,7 +53,7 @@
         const rd = r.body.getReader(), parts = []; for (;;) { const { value, done } = await rd.read(); if (done) break; parts.push(value); got += value.length;
           if (known && total) { el.classList.remove("tl-wait"); bar.style.width = Math.min(100, 8 + 90 * got / total) + "%"; } }
         return await new Blob(parts).arrayBuffer(); };
-      window.__splashStart = () => { el.classList.add("tl-wait"); step.textContent = "Starting GridCraft…"; };
+      window.__splashStart = () => { el.classList.add("tl-wait"); step.textContent = "Starting Sumbook…"; };
       window.__splashDone = () => { setTimeout(() => { const e = document.getElementById("gridcraft_loading"); if (e) { e.style.opacity = "0"; setTimeout(() => e.remove(), 260); } }, 400); };
     })();
   </script>

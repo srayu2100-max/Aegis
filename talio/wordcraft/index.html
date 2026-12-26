@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>WordCraft</title>
+  <title>Quill</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #e6e6e6; }
     #wordcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -40,11 +40,11 @@
   </style>
 </head>
 <body>
-  <div id="talio_busy" role="status" aria-live="polite"><b>Working, please wait…</b>WordCraft is busy with your last action. It answers again when the job is done; don't close the page.<div class="tb-bar"><i></i></div></div>
+  <div id="talio_busy" role="status" aria-live="polite"><b>Working, please wait…</b>Quill is busy with your last action. It answers again when the job is done; don't close the page.<div class="tb-bar"><i></i></div></div>
   <canvas id="wordcraft_canvas"></canvas>
-  <div id="wordcraft_loading" class="tl-wait" role="status" aria-live="polite"><div class="tl-card"><div class="tl-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11h6M9 14h6M9 17h4"/></svg></div><div class="tl-name">Word<span>Craft</span></div><div class="tl-what">Documents</div><div class="tl-bar"><i></i></div><div class="tl-step">Opening WordCraft…</div></div></div>
+  <div id="wordcraft_loading" class="tl-wait" role="status" aria-live="polite"><div class="tl-card"><div class="tl-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11h6M9 14h6M9 17h4"/></svg></div><div class="tl-name">Quill<span></span></div><div class="tl-what">Documents</div><div class="tl-bar"><i></i></div><div class="tl-step">Opening Quill…</div></div></div>
   <script id="talio-splash-js">
-    (() => { const el = document.getElementById("wordcraft_loading"); if (!el) return; const bar = el.querySelector(".tl-bar i"), step = el.querySelector(".tl-step"); let got = 0, total = 0, known = true; step.textContent = "Loading WordCraft…";
+    (() => { const el = document.getElementById("wordcraft_loading"); if (!el) return; const bar = el.querySelector(".tl-bar i"), step = el.querySelector(".tl-step"); let got = 0, total = 0, known = true; step.textContent = "Loading Quill…";
       window.__splashFetch = async (u) => { const key = String(u);
         try { if (self.caches) { caches.keys().then(ks => ks.filter(k => k.startsWith("talio-wordcraft-") && k !== "talio-wordcraft-69d59a9a4cbf").forEach(k => caches.delete(k))).catch(() => {});
           const c = await caches.open("talio-wordcraft-69d59a9a4cbf"), hit = await c.match(key); if (hit) return hit;
@@ -53,7 +53,7 @@
         const rd = r.body.getReader(), parts = []; for (;;) { const { value, done } = await rd.read(); if (done) break; parts.push(value); got += value.length;
           if (known && total) { el.classList.remove("tl-wait"); bar.style.width = Math.min(100, 8 + 90 * got / total) + "%"; } }
         return await new Blob(parts).arrayBuffer(); };
-      window.__splashStart = () => { el.classList.add("tl-wait"); step.textContent = "Starting WordCraft…"; };
+      window.__splashStart = () => { el.classList.add("tl-wait"); step.textContent = "Starting Quill…"; };
       window.__splashDone = () => { setTimeout(() => { const e = document.getElementById("wordcraft_loading"); if (e) { e.style.opacity = "0"; setTimeout(() => e.remove(), 260); } }, 400); };
     })();
   </script>

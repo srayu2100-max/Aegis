@@ -32,6 +32,6 @@ const DEF = { word: "Document1.docx", grid: "Book1.xlsx", deck: "Presentation1.p
   let said = "", since = 0; setInterval(() => { const n = document.querySelector("#pcNote,#dcNote,#ncNote") as HTMLElement | null, t = n ? n.innerText : ""; if (t !== said) { said = t; since = Date.now(); return; }
     if (n && !/…\s*$/.test(t.trim()) && !n.matches(":hover") && Date.now() - since > 5000 + t.length * 30) { const b = n.querySelector("button[aria-label]") as HTMLElement | null; if (b) b.click(); } }, 400);
   function Page() { useLive(); return <><Suspense fallback={null}><Screen k={k} tab={tab} />{S.maker && <div style={{ position: "fixed", inset: 0, zIndex: 200, background: "#fff" }}><Screen key={S.maker.id} k={S.maker.app} tab={S.maker} />
-    <button type="button" id="makerClose" onClick={() => { S.maker = null; bump(); }} style={{ position: "fixed", right: 170, top: 7, zIndex: 210, height: 30, padding: "0 14px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#fff", font: "600 13px system-ui", cursor: "pointer" }}>Back to PdfCraft</button></div>}</Suspense></>; }
+    <button type="button" id="makerClose" onClick={() => { S.maker = null; bump(); }} style={{ position: "fixed", right: 170, top: 7, zIndex: 210, height: 30, padding: "0 14px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#fff", font: "600 13px system-ui", cursor: "pointer" }}>Back to PDF</button></div>}</Suspense></>; }
   createRoot(document.getElementById("root")!).render(<Page />);
 })();

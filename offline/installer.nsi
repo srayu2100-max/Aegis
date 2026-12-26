@@ -1,4 +1,4 @@
-; Windows installer of one offline app (offline/build.mjs gives NAME, EXE, VERSION, SRC, OUT, ICON, KEY, EXTS).
+; Windows installer of one offline app (offline/build.mjs gives NAME, WAS (its name before 1.1.0), EXE, VERSION, SRC, OUT, ICON, KEY, EXTS).
 ; For the person installing it only: no administrator rights are asked for, and no file type is taken over
 ; (the app is added to "Open with").
 Unicode true
@@ -24,6 +24,7 @@ VIAddVersionKey "LegalCopyright" "Talio"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+!define OLD "$LOCALAPPDATA\Programs\Aegis\${WAS}"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\Aegis.${NAME}"
 
 Section
@@ -39,6 +40,17 @@ Section
   closed:
   FileClose $0
   copy:
+  ; The app under its name from before (WordCraft is Quill now): closed first too, and taken off at the end.
+  retrywas:
+  IfFileExists "${OLD}\${WAS}.exe" 0 nowas
+  ClearErrors
+  FileOpen $0 "${OLD}\${WAS}.exe" a
+  IfErrors 0 closedwas
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${WAS} is open. Save your work and close it, then press Retry." /SD IDCANCEL IDRETRY retrywas
+  Abort
+  closedwas:
+  FileClose $0
+  nowas:
   RMDir /r "$INSTDIR\resources"
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
@@ -57,6 +69,9 @@ Section
   WriteRegStr HKCU "${UN}" "UninstallString" '"$INSTDIR\Uninstall ${NAME}.exe"'
   WriteRegDWORD HKCU "${UN}" "NoModify" 1
   WriteRegDWORD HKCU "${UN}" "NoRepair" 1
+  ; Its settings are in AppData and the files in Documents\Aegis: both stay.
+  IfFileExists "${OLD}\Uninstall ${WAS}.exe" 0 +2
+  ExecWait '"${OLD}\Uninstall ${WAS}.exe" /S'
 SectionEnd
 
 Section "Uninstall"

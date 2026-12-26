@@ -1,8 +1,11 @@
 # The offline apps
 
-WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft, each as its own app with its own name, icon and
-installer. No sign-in and no internet: the apps can't make a connection at all (`main.js`). OCRX, MailCraft, Paperless,
+Quill, Sumbook, Stage, PDF, Blueprint and Netprint, each as its own app with its own name, icon and
+installer. No sign-in and no internet: the apps can't make a connection at all (`main.js`). OCRX, Courier, Paperless,
 email, AI and editing together are not in them.
+
+Before 1.1.0 they were called WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft (`was` in
+`apps.json`). The app ids, settings folders and file marks keep those names, so an update takes the old app's place.
 
 Files are saved on the computer, in **Documents › Aegis**, in a folder the person chooses, or back where the file was
 opened from. Unsaved work is kept inside the app every 2 minutes and offered back after a crash (Word, Excel and
@@ -22,6 +25,9 @@ npm ci
 node offline/build-editor.mjs ../Talio-Enterprise-Suite   # after Talio's editors change (npm ci there first)
 node offline/build.mjs                                    # its first lines say which tools it needs
 ```
+
+To release: raise `version` in `apps.json` on `main`, then publish a release named `offline-v` and that version. GitHub
+makes the files, tries them on a Mac and on Windows and puts them on the release (`.github/workflows/apps.yml`).
 
 To try one app from the source: `node offline/stage.mjs word /tmp/word && npx electron /tmp/word`.
 

@@ -18,7 +18,7 @@ const EDIT = [
   ["diagram/SaveAs.tsx", `"It's saved on this computer, in your downloads." : "It's kept in My Documents; Download then saves it to this computer."`, `"You choose the folder on this computer." : "It's saved on this computer, in Documents › Aegis."`],
   ["netcraft/NetCraft.tsx", `A drawing from My Documents or this computer.`, `A drawing on this computer.`],
   // Making a PDF of a Word, Excel or PowerPoint file doesn't close PdfCraft here, so unsaved work is no reason to refuse.
-  ["pdf/HostTools.tsx", "if (dirty) { setErr(`PdfCraft closes", "if (dirty && !S.offlineApp) { setErr(`PdfCraft closes"],
+  ["pdf/HostTools.tsx", "if (dirty) { setErr(`PDF closes", "if (dirty && !S.offlineApp) { setErr(`PDF closes"],
   // Buttons that need Talio online say so at once, before asking for anything.
   ["pdf/CraftHost.tsx", `const toPaperless = async (action) => {`, `const toPaperless = async (action) => { if (S.offlineApp) return setNote("Paperless (signing and approval) needs Aegis online. It isn't part of the offline app.");`],
   ["pdf/CraftHost.tsx", `if (a === "pl.requests") {`, `if (a === "pl.requests") return toPaperless(""); if (a === "pdf.email" || a.startsWith("texta.mail:")) return setNote("Sending email needs Aegis online. Use Create PDF, then attach the PDF in your own mail program."); if (a === "pl.requests") {`],

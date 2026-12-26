@@ -30,7 +30,7 @@ for (const k of apps) for (const w of want) {
   if (platform === "win32") {
     for (const f of fs.readdirSync(path.join(built, "locales"))) if (!LANGS.includes(f.replace(/\.pak$/, ""))) fs.rmSync(path.join(built, "locales", f));
     const nsi = path.join(dir, "app.nsi"), reg = (f) => a.ext.map(e => `  ${f} HKCU "Software\\Classes\\.${e}\\OpenWithProgids" "Aegis.${a.name}"`);
-    fs.writeFileSync(nsi, [["NAME", a.name], ["EXE", `${a.name}.exe`], ["VERSION", LIST.version], ["SRC", built], ["OUT", path.join(OUT, `${a.name}-${LIST.version}-Windows-Setup.exe`)], ["ICON", path.join(HERE, "icons", `${k}.ico`)]].map(([n, v]) => `!define ${n} "${v}"`).join("\n")
+    fs.writeFileSync(nsi, [["NAME", a.name], ["WAS", a.was], ["EXE", `${a.name}.exe`], ["VERSION", LIST.version], ["SRC", built], ["OUT", path.join(OUT, `${a.name}-${LIST.version}-Windows-Setup.exe`)], ["ICON", path.join(HERE, "icons", `${k}.ico`)]].map(([n, v]) => `!define ${n} "${v}"`).join("\n")
       + `\n!macro OPENWITH\n${reg("WriteRegStr").map(l => `${l} ""`).join("\n")}\n!macroend\n!macro UNOPENWITH\n${reg("DeleteRegValue").join("\n")}\n!macroend\n!include "${path.join(HERE, "installer.nsi")}"\n`);
     run(process.env.MAKENSIS || "makensis", ["-V2", nsi]);
   } else {

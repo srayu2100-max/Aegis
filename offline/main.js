@@ -1,4 +1,5 @@
-// The offline apps: WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft, each built as its own app
+// The offline apps: Quill, Sumbook, Stage, PDF, Blueprint and Netprint (WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft
+// and NetCraft before 1.1.0), each built as its own app
 // (offline/build.mjs writes app.json, which says which one this is). No sign-in and no internet: every request that
 // isn't for a file inside the app is refused.
 //
@@ -15,7 +16,8 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
 app.setName(ME.name);
 // Nothing leaves this computer: no name can be looked up and no proxy is used, whatever part of the app asks.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND"); app.commandLine.appendSwitch("no-proxy-server");
-app.setPath("userData", path.join(app.getPath("appData"), `Aegis ${ME.name}`));
+// The settings folder keeps the name from before 1.1.0, so an update keeps the person's settings and drafts.
+app.setPath("userData", path.join(app.getPath("appData"), `Aegis ${ME.was}`));
 if (process.env.AEGIS_TEST_DOCS) app.setPath("documents", process.env.AEGIS_TEST_DOCS);
 const home = () => path.join(app.getPath("documents"), "Aegis");
 const extOf = (n) => path.extname(String(n)).slice(1).toLowerCase();
@@ -74,7 +76,7 @@ ipcMain.handle("aegis:save", async (e, { name, folder, mode, bytes, ask }) => { 
 ipcMain.handle("aegis:folder", async (e) => { const w = of(e), r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: home(), properties: ["openDirectory", "createDirectory"] }); return r.canceled || !r.filePaths[0] ? null : labelOf(r.filePaths[0]); });
 ipcMain.handle("aegis:pending", async (e) => { const w = of(e), p = w.pending; w.pending = null; return p; });
 ipcMain.handle("aegis:window", (e, f) => { of(e); open(f ? { name: clean(f.name), folder: "", fresh: true, bytes: bytesOf(f.bytes) } : null); });
-// A file for another app (a PDF made in WordCraft): kept in Documents/Aegis and opened with the computer's own app for it.
+// A file for another app (a PDF made in Quill): kept in Documents/Aegis and opened with the computer's own app for it.
 ipcMain.handle("aegis:other", async (e, f) => { of(e); const n = clean(f.name); if (!/\.(pdf|docx|xlsx|pptx|vsdx|csv)$/i.test(n)) throw new Error("That kind of file can't be opened here.");
   const file = path.join(home(), await free(home(), n)); await put(file, bytesOf(f.bytes)); const err = await shell.openPath(file); return { name: path.basename(file), err }; });
 ipcMain.on("aegis:state", (e, s) => { let w; try { w = of(e); } catch (x) { return; } w.dirty = !!s.dirty; w.name = String(s.name || "").slice(0, 140); w.used = w.used || w.dirty;

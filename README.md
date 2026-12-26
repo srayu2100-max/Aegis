@@ -2,7 +2,7 @@
 
 Aegis was called Talio Secure Office until 26 December 2026. The repository keeps its old name; the app, its installers and its window are called Aegis.
 
-Aegis (PdfCraft, WordCraft, GridCraft, DeckCraft, MailCraft, DiagramCraft, NetCraft, OCRX,
+Aegis (PDF, Quill, Sumbook, Stage, Courier, Blueprint, Netprint, OCRX,
 Document Suitcase and Workspace) as a desktop app. Built with free, open-source tools only:
 [Electron](https://www.electronjs.org/) and [electron-builder](https://www.electron.build/), on GitHub's free build machines.
 
@@ -29,7 +29,7 @@ before pressing **Run workflow** (or push a tag of that name).
 
 ## The offline apps
 
-WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft also come as separate apps that work without
+Quill, Sumbook, Stage, PDF, Blueprint and Netprint also come as separate apps that work without
 signing in or internet and save to the computer. See [offline/README.md](offline/README.md).
 
 ## The installers are not signed
