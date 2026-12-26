@@ -4,7 +4,11 @@ tesseract/worker.min.js            tesseract.js 7.0.0            Apache-2.0   ht
 tesseract/core/*.wasm.js           tesseract.js-core 7.0.0       Apache-2.0   https://github.com/naptha/tesseract.js-core
                                    (Tesseract OCR engine,        Apache-2.0   https://github.com/tesseract-ocr/tesseract)
 tesseract/lang/*.traineddata.gz    tessdata_best_int 4.0.0       Apache-2.0   https://github.com/tesseract-ocr/tessdata_best
-                                   (Lao, Thai, English; via @tesseract.js-data, MIT packaging)
+                                   (Thai, English, Kannada; via @tesseract.js-data, MIT packaging)
+tesseract/lang/lao.traineddata.gz  tessdata_fast script/Lao 4.1.0 (all Lao-script text; read Lao better on the benchmark)   Apache-2.0   https://github.com/tesseract-ocr/tessdata_fast
+tesseract/lang/{ben,asm,guj,ori,pan,sin,amh,heb,yid,kat,hye,bod,vie,yor,aze,
+                ara,fas,urd,pus,uig,hin,mar,nep,mal,mya,khm}.traineddata.gz
+                                   tessdata_fast 4.1.0           Apache-2.0   https://github.com/tesseract-ocr/tessdata_fast
 paddle/worker.mjs                  PaddleOCR.js 0.4.2 (in a worker)            Apache-2.0   https://github.com/PaddlePaddle/PaddleOCR/tree/main/paddleocr-js
                                    with OpenCV.js 4.10           Apache-2.0   https://github.com/opencv/opencv
                                    clipper-lib 6.4.2             BSL-1.0      https://github.com/junmer/clipper-lib
@@ -17,12 +21,13 @@ paddle/rec-th.tar.gz               OpenThai2.2-OCR-Text rec.onnx (iApp Technolog
                                    with the inference.yml (character list) of th_PP-OCRv5_mobile_rec, PaddlePaddle     Apache-2.0
 paddle/rec-latin.tar.gz               latin_PP-OCRv5_mobile_rec (ONNX), Latin-letter languages          Apache-2.0
 paddle/rec-korean.tar.gz              korean_PP-OCRv5_mobile_rec (ONNX), Korean                         Apache-2.0
-paddle/rec-eslav.tar.gz               eslav_PP-OCRv5_mobile_rec (ONNX), Russian, Ukrainian, Belarusian  Apache-2.0
 paddle/rec-cyrillic.tar.gz            cyrillic_PP-OCRv5_mobile_rec (ONNX), other Cyrillic languages     Apache-2.0
 paddle/rec-el.tar.gz                  el_PP-OCRv5_mobile_rec (ONNX), Greek                              Apache-2.0
 paddle/rec-arabic.tar.gz              arabic_PP-OCRv5_mobile_rec (ONNX), Arabic-letter languages        Apache-2.0
-paddle/rec-devanagari.tar.gz          devanagari_PP-OCRv5_mobile_rec (ONNX), Hindi and others           Apache-2.0
 paddle/rec-ta.tar.gz                  ta_PP-OCRv5_mobile_rec (ONNX), Tamil                              Apache-2.0
 paddle/rec-te.tar.gz                  te_PP-OCRv5_mobile_rec (ONNX), Telugu                             Apache-2.0
 paddle/table.onnx.gz               SLANet_plus (ONNX), the table reader: how a table with no lines is built   Apache-2.0   https://github.com/PaddlePaddle/PaddleOCR
 The model files are gzipped as kept here; they are unpacked in the worker's memory when used.
+
+tesseract/worker-talio.js          Talio's own: hands Tesseract its language data from the base64 text files
+tesseract/lang/*.traineddata.gz.b64.txt   the gzipped data above, as base64 text (the published Talio holds no .gz files any more)
