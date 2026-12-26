@@ -7,6 +7,7 @@ for a in json.load(open(os.path.join(H, "..", "apps.json")))["apps"]:
     S = 2048; im = Image.new("RGBA", (S, S), (0, 0, 0, 0)); d = ImageDraw.Draw(im); c = tuple(int(a["colour"][i:i+2], 16) for i in (1, 3, 5))
     d.rounded_rectangle((170, 170, S-170, S-170), 380, fill=c + (255,))
     fold = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ImageDraw.Draw(fold).rounded_rectangle((170, 1370, S-170, S-170), 380, fill=(0, 0, 0, 46)); ImageDraw.Draw(fold).rectangle((170, 1370, S-170, 1500), fill=(0, 0, 0, 46))
+    fold = Image.composite(fold, Image.new("RGBA", (S, S), (0, 0, 0, 0)), im.getchannel("A"))  # the darker band stays inside the tile
     im = Image.alpha_composite(im, fold); d = ImageDraw.Draw(im)
     d.text((S/2, 850), a["letter"], font=ImageFont.truetype(F, 900 if len(a["letter"]) == 1 else 720), fill="white", anchor="mm")
     n = a["name"].replace("Craft", "").upper(); s = 230

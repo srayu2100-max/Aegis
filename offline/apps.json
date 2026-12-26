@@ -1,11 +1,11 @@
 {
   "version": "1.1.0",
   "apps": [
-    { "k": "word", "name": "Quill", "was": "WordCraft", "id": "cloud.talioenterprisesuite.wordcraft", "craft": "wordcraft", "letter": "W", "colour": "#2563EB", "about": "Write and edit Word documents", "ext": ["docx", "docm", "dotx", "odt", "rtf", "txt", "md"] },
-    { "k": "grid", "name": "Sumbook", "was": "GridCraft", "id": "cloud.talioenterprisesuite.gridcraft", "craft": "gridcraft", "letter": "X", "colour": "#16A34A", "about": "Spreadsheets, formulas and charts", "ext": ["xlsx", "xlsm", "xltx", "xls", "ods", "csv", "tsv"] },
-    { "k": "deck", "name": "Stage", "was": "DeckCraft", "id": "cloud.talioenterprisesuite.deckcraft", "craft": "deckcraft", "letter": "D", "colour": "#EA580C", "about": "Presentations and slide shows", "ext": ["pptx", "potx", "ppsx", "deckcraft"] },
+    { "k": "word", "name": "Quill", "was": "WordCraft", "id": "cloud.talioenterprisesuite.wordcraft", "craft": "wordcraft", "letter": "Q", "colour": "#2563EB", "about": "Write and edit Word documents", "ext": ["docx", "docm", "dotx", "odt", "rtf", "txt", "md"] },
+    { "k": "grid", "name": "Sumbook", "was": "GridCraft", "id": "cloud.talioenterprisesuite.gridcraft", "craft": "gridcraft", "letter": "Sb", "colour": "#16A34A", "about": "Spreadsheets, formulas and charts", "ext": ["xlsx", "xlsm", "xltx", "xls", "ods", "csv", "tsv"] },
+    { "k": "deck", "name": "Stage", "was": "DeckCraft", "id": "cloud.talioenterprisesuite.deckcraft", "craft": "deckcraft", "letter": "St", "colour": "#EA580C", "about": "Presentations and slide shows", "ext": ["pptx", "potx", "ppsx", "deckcraft"] },
     { "k": "pdf", "name": "PDF", "was": "PdfCraft", "id": "cloud.talioenterprisesuite.pdfcraft", "craft": "pdfcraft", "letter": "P", "colour": "#DC2626", "about": "Read, edit, organise and protect PDFs", "ext": ["pdf"] },
-    { "k": "diagram", "name": "Blueprint", "was": "DiagramCraft", "id": "cloud.talioenterprisesuite.diagramcraft", "letter": "Dg", "colour": "#7C3AED", "about": "Diagrams, flowcharts and org charts", "ext": ["vsdx", "vsdm", "vstx", "vsd", "drawio"] },
+    { "k": "diagram", "name": "Blueprint", "was": "DiagramCraft", "id": "cloud.talioenterprisesuite.diagramcraft", "letter": "B", "colour": "#7C3AED", "about": "Diagrams, flowcharts and org charts", "ext": ["vsdx", "vsdm", "vstx", "vsd", "drawio"] },
     { "k": "net", "name": "Netprint", "was": "NetCraft", "id": "cloud.talioenterprisesuite.netcraft", "letter": "N", "colour": "#0891B2", "about": "Network diagrams, checks and simulation", "ext": ["vsdx", "vsdm", "vsd"] }
   ]
 }
