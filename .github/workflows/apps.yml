@@ -40,10 +40,7 @@ jobs:
         with: { name: "app-${{ matrix.app }}", path: "dist-offline/*.*", if-no-files-found: error, retention-days: 2, compression-level: 0 }
   mac:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix: { os: [macos-latest, macos-15-intel] }
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -51,7 +48,19 @@ jobs:
       - run: bash offline/test-mac.sh files
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "mac-${{ matrix.os }}", path: "shots/*.png", if-no-files-found: ignore, retention-days: 7 }
+        with: { name: "mac-macos-15-intel", path: "shots/*.png", if-no-files-found: ignore, retention-days: 7 }
+  # GitHub is often short of these Macs, so the files don't wait for this one.
+  mac-apple-silicon:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: bash offline/test-mac.sh files
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "mac-macos-latest", path: "shots/*.png", if-no-files-found: ignore, retention-days: 7 }
   windows:
     needs: build
     runs-on: windows-latest
