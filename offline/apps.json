@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apps": [
     { "k": "word", "name": "WordCraft", "id": "cloud.talioenterprisesuite.wordcraft", "craft": "wordcraft", "letter": "W", "colour": "#2563EB", "about": "Write and edit Word documents", "ext": ["docx", "docm", "dotx", "odt", "rtf", "txt", "md"] },
     { "k": "grid", "name": "GridCraft", "id": "cloud.talioenterprisesuite.gridcraft", "craft": "gridcraft", "letter": "X", "colour": "#16A34A", "about": "Spreadsheets, formulas and charts", "ext": ["xlsx", "xlsm", "xltx", "xls", "ods", "csv", "tsv"] },

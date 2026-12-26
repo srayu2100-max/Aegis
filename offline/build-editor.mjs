@@ -16,6 +16,7 @@ const EDIT = [
   ["pdf/CraftHost.tsx", `placeholder="Folder (empty: My Documents)" />`, `placeholder="Folder (empty: Documents › Aegis)" /><button type="button" id="gcPick" className="text-xs font-bold underline" onClick={async () => { const l = await (window as any).aegis.pickFolder(); if (l !== null) setFolder(l); }}>Choose another folder on this computer…</button>`],
   ["diagram/SaveAs.tsx", `This computer (download)`, `Choose a folder…`],
   ["diagram/SaveAs.tsx", `"It's saved on this computer, in your downloads." : "It's kept in My Documents; Download then saves it to this computer."`, `"You choose the folder on this computer." : "It's saved on this computer, in Documents › Aegis."`],
+  ["netcraft/NetCraft.tsx", `A drawing from My Documents or this computer.`, `A drawing on this computer.`],
   // Making a PDF of a Word, Excel or PowerPoint file doesn't close PdfCraft here, so unsaved work is no reason to refuse.
   ["pdf/HostTools.tsx", "if (dirty) { setErr(`PdfCraft closes", "if (dirty && !S.offlineApp) { setErr(`PdfCraft closes"],
   // Buttons that need Talio online say so at once, before asking for anything.
