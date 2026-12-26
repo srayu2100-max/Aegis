@@ -26,7 +26,7 @@ for (const k of apps) for (const w of want) {
     win32metadata: { CompanyName: "Talio", FileDescription: a.name, ProductName: a.name, InternalName: a.name }, appCategoryType: "public.app-category.productivity",
     extendInfo: { CFBundleDocumentTypes: [{ CFBundleTypeName: `${a.name} file`, CFBundleTypeRole: "Editor", LSHandlerRank: "Alternate", CFBundleTypeExtensions: a.ext }] } }));
   const built = outs[0];
-  for (const f of ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]) { const p = a.craft && path.join(HERE, "../talio", a.craft, f); if (p && fs.existsSync(p)) fs.copyFileSync(p, path.join(built, `${a.name}-${f}.txt`)); }
+  for (const f of ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]) { const p = a.craft && path.join(HERE, "engines", a.craft, f); if (p && fs.existsSync(p)) fs.copyFileSync(p, path.join(built, `${a.name}-${f}.txt`)); }
   if (platform === "win32") {
     for (const f of fs.readdirSync(path.join(built, "locales"))) if (!LANGS.includes(f.replace(/\.pak$/, ""))) fs.rmSync(path.join(built, "locales", f));
     const nsi = path.join(dir, "app.nsi"), reg = (f) => a.ext.map(e => `  ${f} HKCU "Software\\Classes\\.${e}\\OpenWithProgids" "Aegis.${a.name}"`);

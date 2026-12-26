@@ -117,7 +117,7 @@ function menu() {
     { label: "File", submenu: [{ label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => open() }, { label: "Open…", accelerator: "CmdOrCtrl+O", click: openDialog }, { label: "Save", accelerator: "CmdOrCtrl+S", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:save-now"); } },
       { type: "separator" }, { label: "Show the Documents › Aegis Folder", click: async () => { await fsp.mkdir(home(), { recursive: true }); shell.openPath(home()); } }, { type: "separator" }, { role: "close" }, ...(mac ? [] : [{ role: "quit" }])] },
     { role: "editMenu" }, { label: "View", submenu: [{ role: "togglefullscreen" }] }, { role: "windowMenu" },
-    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.\n\nWorks without internet. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
+    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
   ]));
 }
 

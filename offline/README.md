@@ -17,6 +17,7 @@ PowerPoint files).
 | `main.js`, `preload.js` | The app window, files, and unsaved-changes question |
 | `src/` | Stand-ins for the Talio parts that need the internet |
 | `editor/` | The editor screens, built from Talio-Enterprise-Suite by `build-editor.mjs`. Don't edit by hand |
+| `engines/` | The apps' engines under their new names, with their licence files (which must stay), and the shared fonts and libraries. The offline apps use nothing from `talio/` |
 | `icons/` | The icons (`make.py` draws them) |
 | `build.mjs`, `installer.nsi` | Make the downloads, into `dist-offline/` |
 
