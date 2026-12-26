@@ -81,6 +81,8 @@ ipcMain.on("aegis:state", (e, s) => { let w; try { w = of(e); } catch (x) { retu
   w.win.setTitle(`${w.name ? `${w.name}${w.dirty ? " •" : ""} – ` : ""}${ME.name}`); if (process.platform === "darwin") w.win.setDocumentEdited(w.dirty); });
 ipcMain.on("aegis:close", (e) => { const w = of(e); w.closing = true; w.win.close(); });
 
+ipcMain.on("aegis:close-windows", (e, which) => { const me = of(e); for (const w of [...wins.values()]) if (w !== me || which === "all") w.win.close(); });
+
 // ---- windows ----
 async function closeAsk(w) {
   const r = await dialog.showMessageBox(w.win, { type: "warning", message: `Save the changes to ${w.name || "this file"}?`, detail: "Your changes will be lost if you don't save them.", buttons: ["Save", "Cancel", "Don't Save"], defaultId: 0, cancelId: 1, noLink: true });

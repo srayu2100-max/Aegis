@@ -4,7 +4,7 @@ import { Suspense } from "react";
 // @ts-ignore
 import "@talio/index.css"; import "@talio/legacy.css"; import "@talio/legacy-fix.css";
 // @ts-ignore
-import { S, useLive } from "@talio/lib/live"; import { hardenRuntime } from "@talio/lib/harden";
+import { S, bump, useLive } from "@talio/lib/live"; import { hardenRuntime } from "@talio/lib/harden";
 import { db } from "./db"; import { unsure } from "./store";
 const A = (window as any).aegis, k = new URLSearchParams(location.search).get("app") || "word";
 (window as any).__place = (s) => typeof s === "string" ? s.replace(/Documents › Aegis › (.+?) \(this computer(?: \d+)?\)/g, "$1") : s;
@@ -28,6 +28,7 @@ const DEF = { word: "Document1.docx", grid: "Book1.xlsx", deck: "Presentation1.p
   const save = (then) => { if (!tab.api.save) return; tab.api.onSaved = then; tab.api.onCancel = () => { tab.api.onSaved = null; }; tab.api.save(); };
   A.on("save-close", () => save(() => A.close())); A.on("save-now", () => save(() => {})); A.on("discard", () => { try { tab.api.discard && tab.api.discard(); } catch (e) {} });
   window.addEventListener("message", (e) => { if (e.origin === location.origin && e.data && e.data.type === "aegis:picked") for (const n of e.data.names || []) unsure.add(String(n).toLowerCase()); });
-  function Page() { useLive(); return <><Suspense fallback={null}><Screen k={k} tab={tab} /></Suspense></>; }
+  function Page() { useLive(); return <><Suspense fallback={null}><Screen k={k} tab={tab} />{S.maker && <div style={{ position: "fixed", inset: 0, zIndex: 200, background: "#fff" }}><Screen key={S.maker.id} k={S.maker.app} tab={S.maker} />
+    <button type="button" id="makerClose" onClick={() => { S.maker = null; bump(); }} style={{ position: "fixed", right: 170, top: 7, zIndex: 210, height: 30, padding: "0 14px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#fff", font: "600 13px system-ui", cursor: "pointer" }}>Back to PdfCraft</button></div>}</Suspense></>; }
   createRoot(document.getElementById("root")!).render(<Page />);
 })();

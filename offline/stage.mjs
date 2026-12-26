@@ -13,6 +13,8 @@ export function stage(k, out) {
   if (a.craft) { fs.cpSync(path.join(TALIO, a.craft), path.join(www, a.craft), { recursive: true });
     const p = path.join(www, a.craft, "index.html"), html = fs.readFileSync(p, "utf8"); if (!html.includes("<head>")) throw new Error(`${p} has no <head>.`);
     fs.writeFileSync(p, html.replace("<head>", '<head>\n  <script src="../frame.js"></script>')); fs.copyFileSync(path.join(HERE, "frame.js"), path.join(www, "frame.js")); }
+  // PdfCraft makes PDFs of Word, Excel and PowerPoint files with those apps' own engines.
+  if (k === "pdf") for (const c of ["wordcraft", "gridcraft", "deckcraft"]) fs.cpSync(path.join(TALIO, c), path.join(www, c), { recursive: true });
   return a;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) { stage(process.argv[2], path.resolve(process.argv[3])); console.log("staged"); }
