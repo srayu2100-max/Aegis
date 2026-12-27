@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="UTF-8" /><title>Aegis</title>
 <style>html,body,#root{margin:0;height:100%;background:#F4F6FA}
-/* Left out offline: going back to the suite, OCRX, Paperless and editing together. */
+/* Left out offline: going back to the suite and editing together. */
 #dcLive,#dcLiveOffer,#dcBack,#ncBack{display:none!important}
 /* The space goes to the document (owner, 26 Dec 2026: "it takes so much space, remove it"). WordCraft, GridCraft, DeckCraft and
    PdfCraft: no bar of ours above the app; the window's own title says the app, the file and unsaved changes. DiagramCraft and
@@ -14,5 +14,8 @@ header:has(> #ncBack) button{height:28px!important;padding-top:0!important;paddi
 /* Messages float over the bottom instead of pushing the page down; main.tsx takes them away after a few seconds. */
 #pcNote,#dcNote,#ncNote{position:fixed!important;z-index:70;left:50%;bottom:44px;transform:translateX(-50%);width:max-content;max-width:min(680px,90vw);gap:12px;border:0!important;border-radius:10px;padding:8px 14px!important;background:#0F172A!important;color:#fff!important;box-shadow:0 8px 28px rgba(15,23,42,.3)}
 #pcNote *,#dcNote *,#ncNote *{color:#fff!important}
+body.autosaving #dcNote,body.autosaving #ncNote{display:none!important}
+#agNote,#agDraft{position:fixed;z-index:120;left:50%;transform:translateX(-50%);display:flex;gap:14px;align-items:center;width:max-content;max-width:min(720px,92vw);border-radius:10px;padding:10px 14px;font:500 13px/1.45 system-ui;background:#0F172A;color:#fff;box-shadow:0 8px 28px rgba(15,23,42,.3)}
+#agNote{bottom:44px}#agDraft{bottom:84px}#agNote button,#agDraft button{font-weight:700;color:#fff;background:none;border:0;cursor:pointer;text-decoration:underline;white-space:nowrap}
 </style>
 <!--VENDOR--></head><body><div id="root"></div><script type="module" src="./main.tsx"></script></body></html>

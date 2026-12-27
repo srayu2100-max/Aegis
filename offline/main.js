@@ -1,4 +1,4 @@
-// The offline apps: Quill, Sumbook, Stage, PDF, Blueprint and Netprint (WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft
+// The Aegis apps: Quill, Sumbook, Stage, PDF, Blueprint and Netprint (WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft
 // and NetCraft before 1.1.0), each built as its own app
 // (offline/build.mjs writes app.json, which says which one this is). No sign-in and no internet: every request that
 // isn't for a file inside the app is refused.
@@ -7,7 +7,7 @@
 // else is saved back where it came from. The page never sees or chooses a path: it names a file and a folder label,
 // and this process turns those into a path.
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } = require("electron");
-const path = require("path"), fs = require("fs"), fsp = fs.promises;
+const path = require("path"), fs = require("fs"), fsp = fs.promises, { spawn, execFile } = require("child_process");
 
 const ME = JSON.parse(fs.readFileSync(path.join(__dirname, "app.json"), "utf8"));
 const HOST = "offline.aegis.invalid", ROOT = path.join(__dirname, "www");
@@ -19,6 +19,7 @@ app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND"); app.comm
 // The settings folder keeps the name from before 1.1.0, so an update keeps the person's settings and drafts.
 app.setPath("userData", path.join(app.getPath("appData"), `Aegis ${ME.was}`));
 if (process.env.AEGIS_TEST_DOCS) app.setPath("documents", process.env.AEGIS_TEST_DOCS);
+const MAC = process.platform === "darwin", COMPUTER = MAC ? "Mac" : "PC";
 const home = () => path.join(app.getPath("documents"), "Aegis");
 const extOf = (n) => path.extname(String(n)).slice(1).toLowerCase();
 
@@ -56,37 +57,114 @@ async function list() {
 }
 const free = async (dir, name) => { const e = path.extname(name), b = name.slice(0, name.length - e.length); let n = name; for (let i = 2; fs.existsSync(path.join(dir, n)); i++) n = `${b} (${i})${e}`; return n; };
 
+// ---- the other Aegis apps ----
+// Each app is a program of its own. They find each other where the installers put them, hand a file over by opening it, and
+// leave a note saying what to do with it ("sign", "protect", "compress") in a folder they share.
+const LINK = path.join(app.getPath("appData"), "Aegis Link"), RUNS = ["sign", "protect", "compress"], TEST_APPS = !app.isPackaged && process.env.AEGIS_TEST_APPS;
+const sister = (k) => ME.apps.find(a => a.k === k) || null;
+function whereIs(a) {
+  if (TEST_APPS) { const d = path.join(TEST_APPS, a.k); return fs.existsSync(d) ? d : null; }
+  const own = app.getPath("exe"), places = MAC ? [path.join(own, "../../../.."), "/Applications", path.join(app.getPath("home"), "Applications")].map(d => path.join(d, `${a.name}.app`))
+    : [path.join(own, "../..", a.name, `${a.name}.exe`), path.join(process.env.LOCALAPPDATA || "", "Programs", "Aegis", a.name, `${a.name}.exe`)];
+  return places.find(p => fs.existsSync(p)) || null;
+}
+const start = (cmd, args) => new Promise((ok) => { const p = spawn(cmd, args, { detached: true, stdio: "ignore" }); p.once("error", () => ok(false)); p.once("spawn", () => { p.unref(); ok(true); }); });
+async function openIn(k, file = null, run = "") {
+  const a = sister(k); if (!a) return false; let note = null;
+  if (file && RUNS.includes(run)) { await fsp.mkdir(LINK, { recursive: true }); note = path.join(LINK, `${k}-${Date.now()}.json`); await fsp.writeFile(note, JSON.stringify({ file: path.resolve(file), run, at: Date.now() })); }
+  const at = whereIs(a); let ok = false;
+  if (TEST_APPS) ok = !!at && await start(process.execPath, [...process.argv.slice(1).filter(x => x.startsWith("--")), at, ...(file ? [file] : [])]);
+  else if (MAC) ok = await new Promise(done => execFile("/usr/bin/open", [...(at ? ["-a", at] : ["-b", a.id]), ...(file ? [file] : [])], (e) => done(!e))); // -b finds an app kept somewhere else
+  else if (at) ok = await start(at, file ? [file] : []);
+  if (!ok && note) await fsp.rm(note, { force: true }); return ok;
+}
+// The note left for this file, if there is one. Each is used once and only for a few minutes.
+async function takeRun(file) {
+  let run = ""; for (const n of await fsp.readdir(LINK).catch(() => [])) { if (!n.startsWith(`${ME.k}-`) || !n.endsWith(".json")) continue; const p = path.join(LINK, n);
+    try { const x = JSON.parse(await fsp.readFile(p, "utf8")), old = Date.now() - x.at > 180000, mine = x.file === path.resolve(file); if (mine && !old && RUNS.includes(x.run)) run = x.run; if (mine || old) await fsp.rm(p, { force: true }); } catch (e) {} }
+  return run;
+}
+const GET = "https://github.com/srayu2100-max/Aegis/releases", TALIO = "https://talioenterprisesuite.cloud/";
+async function offerApp(a, win) { const r = await dialog.showMessageBox(win, { type: "info", message: `${a.name} isn't installed on this ${COMPUTER}`, detail: `Install it once and the Aegis apps open each other's files.`, buttons: [`Get ${a.name}`, "Not Now"], defaultId: 0, cancelId: 1, noLink: true }); if (r.response === 0) shell.openExternal(GET); }
+
+// ---- AutoSave (on unless the person turns it off; one setting for all the apps) and earlier versions ----
+const SETTINGS = path.join(LINK, "settings.json");
+const autosave = () => { try { return JSON.parse(fs.readFileSync(SETTINGS, "utf8")).autosave !== false; } catch (e) { return true; } };
+function setAutosave(on) { fs.mkdirSync(LINK, { recursive: true }); fs.writeFileSync(SETTINGS, JSON.stringify({ autosave: !!on })); for (const w of wins.values()) w.win.webContents.send("aegis:autosave", !!on); }
+// Before this app first writes over a file, the file as it was is copied here, so AutoSave never costs anybody the original.
+const EARLIER = () => path.join(app.getPath("userData"), "Earlier versions"), copied = new Set(), KEEP = 60;
+async function keepEarlier(file) {
+  if (copied.has(file) || !fs.existsSync(file)) return; const dir = EARLIER(); await fsp.mkdir(dir, { recursive: true });
+  const e = path.extname(file), d = new Date(), two = (n) => String(n).padStart(2, "0"), at = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}`;
+  const to = path.join(dir, await free(dir, `${path.basename(file, e)} (${at})${e}`)); await fsp.copyFile(file, to); const now = new Date(); await fsp.utimes(to, now, now).catch(() => {}); copied.add(file);
+  const all = []; for (const n of await fsp.readdir(dir)) { const s = await fsp.stat(path.join(dir, n)).catch(() => null); if (s) all.push([s.mtimeMs, n]); }
+  for (const [, n] of all.sort((a, b) => b[0] - a[0]).slice(KEEP)) await fsp.rm(path.join(dir, n), { force: true });
+}
+
 const wins = new Map(); // webContents id -> { win, pending, dirty, name, closing }
 const of = (e) => { const w = wins.get(e.sender.id); if (!w || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).hostname !== HOST) throw new Error("Refused."); return w; };
-const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(path.dirname(file)), bytes: await fsp.readFile(file) });
+const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(path.dirname(file)), bytes: await fsp.readFile(file), run: await takeRun(file) });
+// Files the person has just named in the computer's own Save window, which has already asked about replacing.
+const agreed = new Set();
 const bytesOf = (b) => { if (b instanceof Uint8Array) return b; if (b instanceof ArrayBuffer) return new Uint8Array(b); throw new Error("Nothing to save."); };
 
 ipcMain.handle("aegis:list", (e) => { of(e); return list(); });
-ipcMain.handle("aegis:names", async (e, folder) => { of(e); return (await fsp.readdir(dirOf(folder)).catch(() => [])).filter(n => !n.startsWith(".")); });
+ipcMain.handle("aegis:names", async (e, folder) => { of(e); const d = dirOf(folder); return (await fsp.readdir(d).catch(() => [])).filter(n => !n.startsWith(".") && !agreed.has(path.join(d, n))); });
 ipcMain.handle("aegis:read", async (e, d) => { of(e); return fsp.readFile(path.join(dirOf(d.folder), clean(d.name))); });
 ipcMain.handle("aegis:trash", async (e, d) => { of(e); await shell.trashItem(path.join(dirOf(d.folder), clean(d.name))); });
 // ask: the page can't tell which file this is (another file of the same name was opened inside the app), so ask where.
 ipcMain.handle("aegis:save", async (e, { name, folder, mode, bytes, ask }) => { const w = of(e), data = bytesOf(bytes), n = clean(name) || "file", key = `${folder || ""}/${n}`.toLowerCase();
   let file = path.join(dirOf(folder), n);
   if (ask) { const r = await dialog.showSaveDialog(w.win, { defaultPath: file, filters: [{ name: extOf(n).toUpperCase(), extensions: [extOf(n)] }] }); if (r.canceled || !r.filePath) return null; file = r.filePath; redirect.set(key, file); }
+  else if (agreed.delete(file)) { /* chosen in the Save window */ }
   else if (mode === "unique") file = path.join(path.dirname(file), await free(path.dirname(file), n));
   else if (redirect.has(key)) file = redirect.get(key);
-  const was = fs.existsSync(file); await put(file, data); app.addRecentDocument(file);
+  const was = fs.existsSync(file); await keepEarlier(file); await put(file, data); app.addRecentDocument(file);
   return { name: path.basename(file), folder: labelOf(path.dirname(file)), replaced: was }; });
 ipcMain.handle("aegis:folder", async (e) => { const w = of(e), r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: home(), properties: ["openDirectory", "createDirectory"] }); return r.canceled || !r.filePaths[0] ? null : labelOf(r.filePaths[0]); });
+// The computer's own Save window, for a file that has no place yet. Answers the name (without its ending) and the folder.
+ipcMain.handle("aegis:pick-save", async (e, { name, folder }) => { const w = of(e), n = clean(name) || "file", x = extOf(n); await fsp.mkdir(home(), { recursive: true });
+  const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(dirOf(folder), n), filters: [{ name: x.toUpperCase(), extensions: [x] }] }); if (r.canceled || !r.filePath) return null;
+  const file = extOf(r.filePath) === x ? r.filePath : `${r.filePath}.${x}`; if (file !== r.filePath && fs.existsSync(file)) { const q = await dialog.showMessageBox(w.win, { type: "warning", message: `Replace ${path.basename(file)}?`, buttons: ["Replace", "Cancel"], defaultId: 1, cancelId: 1, noLink: true }); if (q.response !== 0) return null; }
+  agreed.add(file); return { name: path.basename(file).slice(0, -(x.length + 1)), folder: labelOf(path.dirname(file)) }; });
+// Copies of finished files (Save to PC, Save to Mac): one file asks its name and place, several ask for a folder.
+ipcMain.handle("aegis:save-to", async (e, files) => { const w = of(e), l = (files || []).slice(0, 2000).map(f => ({ name: clean(f.name) || "file", data: bytesOf(f.bytes) })); if (!l.length) return null;
+  if (l.length === 1) { const x = extOf(l[0].name), r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(home(), l[0].name), ...(x ? { filters: [{ name: x.toUpperCase(), extensions: [x] }] } : {}) }); if (r.canceled || !r.filePath) return null; await keepEarlier(r.filePath); await put(r.filePath, l[0].data); return `${path.basename(r.filePath)} is saved in ${path.basename(path.dirname(r.filePath))}.`; }
+  const r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: home(), properties: ["openDirectory", "createDirectory"] }); if (r.canceled || !r.filePaths[0]) return null; const d = r.filePaths[0];
+  for (const f of l) await put(path.join(d, await free(d, f.name)), f.data); return `${l.length} files are saved in ${path.basename(d)}.`; });
+// Where a file picked with an app's own Open button is, so Save puts it back there. preload.js gets the path from Electron
+// for a file the person really picked; the page only sees the folder's label.
+ipcMain.handle("aegis:place", (e, p) => { of(e); if (typeof p !== "string" || !path.isAbsolute(p) || !fs.existsSync(p)) return null; return { name: path.basename(p), folder: labelOf(path.dirname(p)) }; });
+ipcMain.handle("aegis:info", (e) => { of(e); return { autosave: autosave(), computer: COMPUTER }; });
 ipcMain.handle("aegis:pending", async (e) => { const w = of(e), p = w.pending; w.pending = null; return p; });
-ipcMain.handle("aegis:window", (e, f) => { of(e); open(f ? { name: clean(f.name), folder: "", fresh: true, bytes: bytesOf(f.bytes) } : null); });
-// A file for another app (a PDF made in Quill): kept in Documents/Aegis and opened with the computer's own app for it.
-ipcMain.handle("aegis:other", async (e, f) => { of(e); const n = clean(f.name); if (!/\.(pdf|docx|xlsx|pptx|vsdx|csv)$/i.test(n)) throw new Error("That kind of file can't be opened here.");
-  const file = path.join(home(), await free(home(), n)); await put(file, bytesOf(f.bytes)); const err = await shell.openPath(file); return { name: path.basename(file), err }; });
-ipcMain.on("aegis:state", (e, s) => { let w; try { w = of(e); } catch (x) { return; } w.dirty = !!s.dirty; w.name = String(s.name || "").slice(0, 140); w.used = w.used || w.dirty;
-  w.win.setTitle(`${w.name ? `${w.name}${w.dirty ? " •" : ""} – ` : ""}${ME.name}`); if (process.platform === "darwin") w.win.setDocumentEdited(w.dirty); });
+ipcMain.handle("aegis:window", (e, f) => { of(e); open(f ? { name: clean(f.name), folder: typeof f.folder === "string" ? f.folder : "", ...(typeof f.folder === "string" ? {} : { fresh: true }), ...(f.pack ? { pack: true } : {}), bytes: bytesOf(f.bytes) } : null); });
+// A file for another app (a PDF made in Quill): kept in Documents/Aegis and opened in that Aegis app. When it isn't
+// installed, the computer's own program for that kind of file opens it.
+async function keep(f, sub = "") { const n = clean(f.name), data = Buffer.from(bytesOf(f.bytes)), dir = sub ? path.join(home(), sub) : home(), same = path.join(dir, n);
+  if (fs.existsSync(same) && data.equals(await fsp.readFile(same))) return same; // it was just saved there
+  const file = path.join(dir, await free(dir, n)); await put(file, data); return file; }
+ipcMain.handle("aegis:other", async (e, f) => { of(e); if (!/\.(pdf|docx|xlsx|pptx|vsdx|csv)$/i.test(clean(f.name))) throw new Error("That kind of file can't be opened here.");
+  const file = await keep(f), a = sister(f.app), name = path.basename(file); if (a && await openIn(a.k, file, f.run)) return { name, app: a.name };
+  const err = await shell.openPath(file); return { name, err, missing: a ? a.name : "" }; });
+// Paperless and email are online. These apps never connect, so the PDF is put in a folder, the folder is shown, and the
+// browser or the mail program opens beside it.
+ipcMain.handle("aegis:paperless", async (e, f) => { of(e); let name = ""; if (f && f.bytes) { const file = await keep(f, "Paperless"); name = path.basename(file); shell.showItemInFolder(file); } await shell.openExternal(TALIO); return { name }; });
+ipcMain.handle("aegis:mail", async (e, f) => { of(e); const file = await keep(f); shell.showItemInFolder(file); await shell.openExternal(`mailto:?subject=${encodeURIComponent(path.basename(file).replace(/\.[^.]+$/, ""))}`); return { name: path.basename(file) }; });
+ipcMain.on("aegis:state", (e, s) => { let w; try { w = of(e); } catch (x) { return; } w.dirty = !!s.dirty; w.name = String(s.name || "").slice(0, 140); w.used = w.used || w.dirty; const kept = !w.dirty && /^[\d:. APMapm\u202f]{3,12}$/.test(String(s.saved || "")) ? ` (saved ${s.saved})` : "";
+  w.win.setTitle(`${w.name ? `${w.name}${w.dirty ? " •" : kept} – ` : ""}${ME.name}`); if (MAC) w.win.setDocumentEdited(w.dirty); });
 ipcMain.on("aegis:close", (e) => { const w = of(e); w.closing = true; w.win.close(); });
 
 ipcMain.on("aegis:close-windows", (e, which) => { const me = of(e); for (const w of [...wins.values()]) if (w !== me || which === "all") w.win.close(); });
 
 // ---- windows ----
+// Closing with unsaved changes: AutoSave writes them to the file first. Only what it can't save (a new file with no place
+// yet) is asked about.
+const flushed = new Map();
+ipcMain.on("aegis:flushed", (e, ok) => { const f = flushed.get(e.sender.id); if (f) f(!!ok); });
+// what: "flush" saves what it can, "check" only looks. Either answers whether nothing is left unsaved, in any open document.
+const flush = (w, what = "flush", wait = 20000, late = false) => new Promise((done) => { const id = w.win.webContents.id, end = (ok) => { clearTimeout(t); flushed.delete(id); done(ok); }, t = setTimeout(() => end(late), wait); flushed.set(id, end); w.win.webContents.send(`aegis:${what}`); });
 async function closeAsk(w) {
+  if ((!w.dirty && await flush(w, "check", 2500, true)) || (autosave() && await flush(w))) { w.closing = true; if (!w.win.isDestroyed()) w.win.close(); return; } if (w.win.isDestroyed()) return;
   const r = await dialog.showMessageBox(w.win, { type: "warning", message: `Save the changes to ${w.name || "this file"}?`, detail: "Your changes will be lost if you don't save them.", buttons: ["Save", "Cancel", "Don't Save"], defaultId: 0, cancelId: 1, noLink: true });
   if (r.response === 2) { w.win.webContents.send("aegis:discard"); setTimeout(() => { w.closing = true; if (!w.win.isDestroyed()) w.win.close(); }, 250); } else if (r.response === 0) w.win.webContents.send("aegis:save-close"); else quitting = false;
 }
@@ -99,7 +177,8 @@ function open(pending = null) {
   win.webContents.on("will-navigate", (e, url) => { let ok = false; try { ok = new URL(url).hostname === HOST; } catch (x) {} if (!ok) { e.preventDefault(); if (/^(https?|mailto):/i.test(url)) shell.openExternal(url); } });
   // This process asks about unsaved changes, so the page's own "leave?" must not silently keep the window open.
   win.webContents.on("will-prevent-unload", (e) => { if (w.closing) e.preventDefault(); });
-  win.on("close", (e) => { if (w.closing) return; e.preventDefault(); if (!w.dirty) { w.closing = true; return win.close(); } if (w.asking) return; w.asking = true; closeAsk(w).finally(() => { w.asking = false; }); });
+  win.on("close", (e) => { if (w.closing) return; e.preventDefault(); if (w.asking) return; w.asking = true; closeAsk(w).finally(() => { w.asking = false; }); });
+  win.on("blur", () => { if (w.dirty && !w.asking && autosave() && !win.isDestroyed()) win.webContents.send("aegis:autosave-now"); });
   win.on("closed", () => { wins.delete(id); if (quitting && !wins.size) app.quit(); });
   win.loadURL(`https://${HOST}/index.html?app=${ME.k}`); return w;
 }
@@ -115,11 +194,17 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [{ label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => open() }, { label: "Open…", accelerator: "CmdOrCtrl+O", click: openDialog }, { label: "Save", accelerator: "CmdOrCtrl+S", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:save-now"); } },
-      { type: "separator" }, { label: "Show the Documents › Aegis Folder", click: async () => { await fsp.mkdir(home(), { recursive: true }); shell.openPath(home()); } }, { type: "separator" }, { role: "close" }, ...(mac ? [] : [{ role: "quit" }])] },
-    { role: "editMenu" }, { label: "View", submenu: [{ role: "togglefullscreen" }] }, { role: "windowMenu" },
-    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
+      { label: "AutoSave", type: "checkbox", checked: autosave(), click: (m) => setAutosave(m.checked) }, { label: "Show Earlier Versions", click: async () => { await fsp.mkdir(EARLIER(), { recursive: true }); shell.openPath(EARLIER()); } },
+      { type: "separator" }, { label: "Email as PDF…", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", "pdf.email"); } }, { label: "Show the Documents › Aegis Folder", click: async () => { await fsp.mkdir(home(), { recursive: true }); shell.openPath(home()); } }, { type: "separator" }, { role: "close" }, ...(mac ? [] : [{ role: "quit" }])] },
+    { role: "editMenu" },
+    { label: "Apps", submenu: ME.apps.map(a => a.k === ME.k ? { label: a.name, type: "checkbox", checked: true, enabled: false } : { label: a.name, click: async () => { const w = focused(); if (!await openIn(a.k)) offerApp(a, w ? w.win : undefined); } }) },
+    { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }) },
+    { label: "View", submenu: [{ role: "togglefullscreen" }] }, { role: "windowMenu" },
+    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and email open in your browser and mail program. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
   ]));
 }
+
+app.on("browser-window-focus", () => { const m = Menu.getApplicationMenu(), f = m && m.items.flatMap(i => i.submenu ? i.submenu.items : []).find(i => i.label === "AutoSave"), on = autosave(); if (f && f.checked !== on) { f.checked = on; for (const w of wins.values()) w.win.webContents.send("aegis:autosave", on); } });
 
 let early = [];
 app.on("open-file", (e, file) => { e.preventDefault(); if (app.isReady()) openPath(file); else early.push(file); });
@@ -134,5 +219,5 @@ app.whenReady().then(async () => {
   ses.webRequest.onBeforeRequest({ urls: ["ws://*/*", "wss://*/*", "ftp://*/*"] }, (_, done) => done({ cancel: true }));
   if (process.platform !== "darwin") ses.setSpellCheckerEnabled(false);
   menu(); app.on("activate", () => { if (!wins.size) open(); });
-  const l = [...early, ...(app.isPackaged ? fromArgs(process.argv) : [])]; early = []; if (l.length) { for (const f of l) await openPath(f); if (!wins.size) open(); } else open();
+  const l = [...early, ...(app.isPackaged || TEST_APPS ? fromArgs(process.argv) : [])]; early = []; if (l.length) { for (const f of l) await openPath(f); if (!wins.size) open(); } else open();
 });

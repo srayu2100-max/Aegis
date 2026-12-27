@@ -7,7 +7,7 @@ export function stage(k, out) {
   for (const f of ["main.js", "preload.js"]) fs.copyFileSync(path.join(HERE, f), path.join(out, f));
   fs.copyFileSync(path.join(HERE, "icons", `${k}.png`), path.join(out, "icon.png"));
   fs.writeFileSync(path.join(out, "package.json"), JSON.stringify({ name: a.name.toLowerCase(), productName: a.name, version: LIST.version, description: a.about, author: "Talio", main: "main.js", private: true }, null, 2));
-  fs.writeFileSync(path.join(out, "app.json"), JSON.stringify({ ...a, version: LIST.version }, null, 2));
+  fs.writeFileSync(path.join(out, "app.json"), JSON.stringify({ ...a, version: LIST.version, apps: LIST.apps.map(({ k, name, id }) => ({ k, name, id })) }, null, 2));
   fs.cpSync(path.join(HERE, "editor"), www, { recursive: true });
   fs.cpSync(path.join(ENGINES, "vendor"), path.join(www, "vendor"), { recursive: true });
   if (a.craft) { fs.cpSync(path.join(ENGINES, a.craft), path.join(www, a.craft), { recursive: true });
@@ -15,6 +15,8 @@ export function stage(k, out) {
     fs.writeFileSync(p, html.replace("<head>", '<head>\n  <script src="../frame.js"></script>')); fs.copyFileSync(path.join(HERE, "frame.js"), path.join(www, "frame.js")); }
   // PDF makes PDFs of Word, Excel and PowerPoint files with those apps' own engines.
   if (k === "pdf") for (const c of ["wordcraft", "gridcraft", "deckcraft"]) fs.cpSync(path.join(ENGINES, c), path.join(www, c), { recursive: true });
+  // Reading scans (OCRX) works on the computer too: its readers and language data.
+  if (k === "pdf") fs.cpSync(path.join(HERE, "../talio/ocr"), path.join(www, "ocr"), { recursive: true });
   return a;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) { stage(process.argv[2], path.resolve(process.argv[3])); console.log("staged"); }
