@@ -14,8 +14,10 @@ const HOST = "offline.aegis.invalid", ROOT = path.join(__dirname, "www");
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
   ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8" };
 app.setName(ME.name);
-// Nothing leaves this computer: no name can be looked up and no proxy is used, whatever part of the app asks.
-app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND"); app.commandLine.appendSwitch("no-proxy-server");
+// The app itself never connects: its own pages can't look up any name (and are refused in serve). Only Talio's two addresses
+// exist, for the Talio window, which opens when the person sends something to Paperless or by email.
+const TALIO_TEST = !app.isPackaged && process.env.AEGIS_TEST_TALIO, TALIO = TALIO_TEST || "https://talioenterprisesuite.cloud/", TALIO_HOSTS = [new URL(TALIO).hostname, "fanxtlynaooxywfgtird.supabase.co"];
+app.commandLine.appendSwitch("host-resolver-rules", ["MAP * ~NOTFOUND", ...TALIO_HOSTS.map(h => `EXCLUDE ${h}`)].join(" , ")); app.commandLine.appendSwitch("no-proxy-server");
 // The settings folder keeps the name from before 1.1.0, so an update keeps the person's settings and drafts.
 app.setPath("userData", path.join(app.getPath("appData"), `Aegis ${ME.was}`));
 if (process.env.AEGIS_TEST_DOCS) app.setPath("documents", process.env.AEGIS_TEST_DOCS);
@@ -84,7 +86,7 @@ async function takeRun(file) {
     try { const x = JSON.parse(await fsp.readFile(p, "utf8")), old = Date.now() - x.at > 180000, mine = x.file === path.resolve(file); if (mine && !old && RUNS.includes(x.run)) run = x.run; if (mine || old) await fsp.rm(p, { force: true }); } catch (e) {} }
   return run;
 }
-const GET = "https://github.com/srayu2100-max/Aegis/releases", TALIO = "https://talioenterprisesuite.cloud/";
+const GET = "https://github.com/srayu2100-max/Aegis/releases";
 async function offerApp(a, win) { const r = await dialog.showMessageBox(win, { type: "info", message: `${a.name} isn't installed on this ${COMPUTER}`, detail: `Install it once and the Aegis apps open each other's files.`, buttons: [`Get ${a.name}`, "Not Now"], defaultId: 0, cancelId: 1, noLink: true }); if (r.response === 0) shell.openExternal(GET); }
 
 // ---- AutoSave (on unless the person turns it off; one setting for all the apps) and earlier versions ----
@@ -146,10 +148,40 @@ async function keep(f, sub = "") { const n = clean(f.name), data = Buffer.from(b
 ipcMain.handle("aegis:other", async (e, f) => { of(e); if (!/\.(pdf|docx|xlsx|pptx|vsdx|csv)$/i.test(clean(f.name))) throw new Error("That kind of file can't be opened here.");
   const file = await keep(f), a = sister(f.app), name = path.basename(file); if (a && await openIn(a.k, file, f.run)) return { name, app: a.name };
   const err = await shell.openPath(file); return { name, err, missing: a ? a.name : "" }; });
-// Paperless and email are online. These apps never connect, so the PDF is put in a folder, the folder is shown, and the
-// browser or the mail program opens beside it.
-ipcMain.handle("aegis:paperless", async (e, f) => { of(e); let name = ""; if (f && f.bytes) { const file = await keep(f, "Paperless"); name = path.basename(file); shell.showItemInFolder(file); } await shell.openExternal(TALIO); return { name }; });
-ipcMain.handle("aegis:mail", async (e, f) => { of(e); const file = await keep(f); shell.showItemInFolder(file); await shell.openExternal(`mailto:?subject=${encodeURIComponent(path.basename(file).replace(/\.[^.]+$/, ""))}`); return { name: path.basename(file) }; });
+// ---- Talio ----
+// Paperless and email are Talio's. The Talio window has its own storage and only Talio's page; the person signs in there as
+// always, and the page takes the documents sent to it (talio-preload.js; Talio-Enterprise-Suite src/aegis/Link.tsx).
+let talio = null; // { win, jobs, hello }
+function talioWindow() {
+  if (talio && !talio.win.isDestroyed()) { if (talio.win.isMinimized()) talio.win.restore(); talio.win.show(); talio.win.focus(); return talio; }
+  const ses = session.fromPartition("persist:talio"), OK = ["clipboard-sanitized-write", "fullscreen"], ours = (u, l = TALIO_HOSTS) => { try { const x = new URL(u); return (/^(https|wss):$/.test(x.protocol) || !!TALIO_TEST) && l.includes(x.hostname); } catch (e) { return false; } };
+  ses.setProxy({ mode: "system" }).catch(() => {}); ses.setPermissionRequestHandler((_, p, done) => done(OK.includes(p))); ses.setPermissionCheckHandler((_, p) => OK.includes(p)); if (!MAC) ses.setSpellCheckerEnabled(false);
+  ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*", "ftp://*/*"] }, (d, done) => done({ cancel: !ours(d.url) }));
+  const win = new BrowserWindow({ width: 1320, height: 860, minWidth: 900, minHeight: 600, title: "Talio", icon: path.join(__dirname, "icon.png"), webPreferences: { session: ses, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, preload: path.join(__dirname, "talio-preload.js") } });
+  const t = talio = { win, jobs: [], hello: null }, page = (u) => ours(u, TALIO_HOSTS.slice(0, 1)), out = (u) => { if (/^(https?|mailto):/i.test(u)) shell.openExternal(u); };
+  t.ready = new Promise((ok) => { t.hello = ok; win.on("closed", () => { ok(false); if (talio === t) talio = null; if (quitting && !wins.size) app.quit(); }); });
+  // An older Talio, no internet, or a page that isn't Talio: the documents wait in the folder instead (talioSend).
+  win.webContents.on("did-fail-load", (e, code, why, url, main) => { if (main && code !== -3) t.hello(false); }); win.webContents.on("did-finish-load", () => setTimeout(() => t.hello(false), 12000)); setTimeout(() => t.hello(false), 60000);
+  win.webContents.setWindowOpenHandler(({ url }) => { if (url === "about:blank" || url.startsWith("blob:")) return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { preload: undefined } } }; out(url); return { action: "deny" }; });
+  for (const ev of ["will-navigate", "will-redirect"]) win.webContents.on(ev, (e, url) => { if (!page(url)) { e.preventDefault(); out(url); } });
+  win.loadURL(TALIO, { userAgent: `${win.webContents.getUserAgent()} AegisApps/${ME.version}` }); return t;
+}
+const fromTalio = (e) => { const t = talio; if (!t || t.win.isDestroyed() || e.sender !== t.win.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).hostname !== TALIO_HOSTS[0]) throw new Error("Refused."); return t; };
+ipcMain.on("talio:hello", (e) => { try { fromTalio(e).hello(true); } catch (x) {} });
+ipcMain.handle("talio:next", (e) => fromTalio(e).jobs.shift() || null);
+// Answers true when Talio has the document (it opens once the person has signed in).
+async function talioSend(job) { const t = talioWindow(); if (!await t.ready) { if (!t.win.isDestroyed()) t.win.destroy(); return false; } t.jobs.push({ id: `${Date.now()}`, from: ME.name, ...job }); t.win.webContents.send("talio:job"); return true; }
+const ACTIONS = ["sign", "signOthers", "approve", "file"];
+ipcMain.handle("aegis:paperless", async (e, f) => { of(e); if (!f || !f.bytes) { if (await talioSend({ action: "requests" })) return { name: "", talio: true }; await shell.openExternal(TALIO); return { name: "" }; }
+  const file = await keep(f, "Paperless"), name = path.basename(file); if (await talioSend({ action: ACTIONS.includes(f.action) ? f.action : "sign", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
+  shell.showItemInFolder(file); await shell.openExternal(TALIO); return { name }; });
+// Email: the person's own mail program, or Talio's Mail Service, which can attach the PDF by itself.
+ipcMain.handle("aegis:mail", async (e, f) => { const w = of(e), file = await keep(f), name = path.basename(file);
+  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: "Talio attaches the PDF for you (sign in, up to 1 MB). With your own mail program, you drag the PDF into the message.", buttons: ["Send with Talio", "Use My Mail Program", "Cancel"], defaultId: 0, cancelId: 2, noLink: true });
+  if (r.response === 2) return { name: "" }; if (r.response === 0 && await talioSend({ action: "email", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
+  shell.showItemInFolder(file); await shell.openExternal(`mailto:?subject=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}`); return { name }; });
+// Sumbook › Send Emails: one to each row. Talio shows them and asks before anything goes.
+ipcMain.handle("aegis:mails", async (e, list) => { of(e); const l = (Array.isArray(list) ? list : []).slice(0, 500).map(x => ({ to: String(x.to || "").slice(0, 200), subject: String(x.subject || "").slice(0, 250), text: String(x.text || "").slice(0, 20000) })); return l.length ? talioSend({ action: "mails", list: l }) : false; });
 ipcMain.on("aegis:state", (e, s) => { let w; try { w = of(e); } catch (x) { return; } w.dirty = !!s.dirty; w.name = String(s.name || "").slice(0, 140); w.used = w.used || w.dirty; const kept = !w.dirty && /^[\d:. APMapm\u202f]{3,12}$/.test(String(s.saved || "")) ? ` (saved ${s.saved})` : "";
   w.win.setTitle(`${w.name ? `${w.name}${w.dirty ? " •" : kept} – ` : ""}${ME.name}`); if (MAC) w.win.setDocumentEdited(w.dirty); });
 ipcMain.on("aegis:close", (e) => { const w = of(e); w.closing = true; w.win.close(); });
@@ -200,7 +232,7 @@ function menu() {
     { label: "Apps", submenu: ME.apps.map(a => a.k === ME.k ? { label: a.name, type: "checkbox", checked: true, enabled: false } : { label: a.name, click: async () => { const w = focused(); if (!await openIn(a.k)) offerApp(a, w ? w.win : undefined); } }) },
     { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }) },
     { label: "View", submenu: [{ role: "togglefullscreen" }] }, { role: "windowMenu" },
-    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and email open in your browser and mail program. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
+    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
   ]));
 }
 

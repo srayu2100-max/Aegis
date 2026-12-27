@@ -1,16 +1,19 @@
 # The offline apps
 
 Quill, Sumbook, Stage, PDF, Blueprint and Netprint, each as its own app with its own name, icon and
-installer. No sign-in and no internet: the apps themselves can't make a connection at all (`main.js`).
+installer. No sign-in and no internet are needed. The apps' own pages can't make a connection at all; only the Talio window
+can, and only to Talio (`main.js`).
 
 **They work together** (since 1.2.0). A file made in one app opens in the right other one (Quill › PDF › Open in PDF, Protect,
 Make it Smaller, Sign Myself), and the **Apps** menu starts any of them. An app that isn't installed is offered, and the
 computer's own program opens the file meanwhile.
 
-**Paperless and email.** Sign Myself works on the computer, in PDF. Get Signatures, Send to Approve and File in Paperless
-put the PDF in **Documents › Aegis › Paperless**, show it, and open Talio in the browser, where the person chooses it.
-Email shows the PDF and opens a new message in their mail program. Courier, AI, sending many emails at once and editing
-together still need Talio online.
+**Paperless and email.** Sign Myself works on the computer, in PDF. Get Signatures, Send to Approve, File in Paperless, My
+Requests, Email as PDF and Sumbook's Send Emails open **Talio in a window of its own**: the person signs in there as always,
+and the document is already in place (`talio-preload.js`; Talio-Enterprise-Suite `src/aegis/Link.tsx`). They check and press
+send themselves. When Talio can't take it (no internet, an older Talio), the PDF waits in **Documents › Aegis › Paperless**
+and the browser opens. The window names itself `AegisApps/<version>`, which Talio's "only in Horizon Browser" rule lets in
+(`app/gate.js`). Courier, AI and editing together are still in Talio only.
 
 **Reading scans (OCRX)** is in PDF, with all its languages (`talio/ocr`), and works without internet.
 

@@ -35,7 +35,7 @@ const EDIT = [
   ["pdf/CraftHost.tsx", `setNote("Sending the open PDF to Paperless…");`, `setNote(action === "email" ? "Getting the PDF ready…" : "Sending the open PDF to Paperless…");`],
   ["pdf/CraftHost.tsx", `if (a === "pdf.email") { setNote(""); return setMailPdf({ file, to: "", subject: base, text: "" }); }`, `if (a === "pdf.email") { setNote(""); return (await import("../paperless/handoff") as any).mailPdf(file); }`],
   ["pdf/CraftHost.tsx", `S.craftBack = null; return openCraft("pdf"); }`, `S.craftBack = null; setNote(""); return openCraft("pdf"); }`],
-  ["pdf/CraftHost.tsx", `if (a.startsWith("texta.mail:")) return textaMail(JSON.parse(a.slice(11)));`, `if (a.startsWith("texta.mail:")) return setNote("Sending many emails at once needs Talio's Mail Service, online. To send one file, use PDF › Create and Attach to Email.");`],
+  ["pdf/CraftHost.tsx", `if (!(await askConfirm(\`Send \${list.length} email`, `return (await import("../paperless/handoff") as any).mailMany(list.map(r => { r0 = r; return { to: String(r[col]).trim(), subject: fill(subject), text: fill(body) }; })); if (!(await askConfirm(\`Send \${list.length} email`],
   ["pdf/OfficeTabs.tsx", `if (a === "pl.requests") {`, `if (a === "pl.requests") return (await import("../paperless/handoff") as any).paperlessRequests(); if (a === "pl.requests") {`],
   ["pdf/OfficeTabs.tsx", `{ leave(); return sendToPaperless(file,`, `{ setNote(""); return sendToPaperless(file,`],
   ["pdf/OfficeTabs.tsx", `if (a === "pdf.email") { setNote(""); return setMail({ file, to: "", subject: file.name.replace(/\\.pdf$/i, ""), text: "" }); }`, `if (a === "pdf.email") { setNote(""); return (await import("../paperless/handoff") as any).mailPdf(file); }`],

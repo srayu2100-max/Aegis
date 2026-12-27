@@ -4,7 +4,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), ENGINES = path.join(H
 export function stage(k, out) {
   const a = LIST.apps.find(x => x.k === k); if (!a) throw new Error(`No app called ${k}.`);
   fs.rmSync(out, { recursive: true, force: true }); const www = path.join(out, "www"); fs.mkdirSync(www, { recursive: true });
-  for (const f of ["main.js", "preload.js"]) fs.copyFileSync(path.join(HERE, f), path.join(out, f));
+  for (const f of ["main.js", "preload.js", "talio-preload.js"]) fs.copyFileSync(path.join(HERE, f), path.join(out, f));
   fs.copyFileSync(path.join(HERE, "icons", `${k}.png`), path.join(out, "icon.png"));
   fs.writeFileSync(path.join(out, "package.json"), JSON.stringify({ name: a.name.toLowerCase(), productName: a.name, version: LIST.version, description: a.about, author: "Talio", main: "main.js", private: true }, null, 2));
   fs.writeFileSync(path.join(out, "app.json"), JSON.stringify({ ...a, version: LIST.version, apps: LIST.apps.map(({ k, name, id }) => ({ k, name, id })) }, null, 2));
