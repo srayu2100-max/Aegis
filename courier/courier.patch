@@ -1,5 +1,5 @@
 diff --git a/apps/mailcraft/src/main.rs b/apps/mailcraft/src/main.rs
-index dfbfd4344..6bea46470 100644
+index dfbfd43..6bea464 100644
 --- a/apps/mailcraft/src/main.rs
 +++ b/apps/mailcraft/src/main.rs
 @@ -1733,15 +1733,12 @@ fn services(
@@ -21,8 +21,58 @@ index dfbfd4344..6bea46470 100644
          updates_turned_off_by_organisation: updater::turned_off_by_organisation(),
          // The system's language, for an interface language left on Automatic.
          system_locale: system_locale::system_locale(),
+diff --git a/apps/mailcraft/src/single_instance.rs b/apps/mailcraft/src/single_instance.rs
+index 3113963..7be1de3 100644
+--- a/apps/mailcraft/src/single_instance.rs
++++ b/apps/mailcraft/src/single_instance.rs
+@@ -385,6 +385,10 @@ pub(crate) fn checked(arg: &str) -> Option<String> {
+     if path.chars().any(char::is_control) || !Path::new(&path).is_absolute() {
+         return None;
+     }
++    // Courier: a PDF another Aegis app put in their folder, to be emailed.
++    if mailcraft_ui_egui::files::pdf_in(Path::new(&path), mailcraft_ui_egui::files::aegis_box()) {
++        return Some(path);
++    }
+     // A mailbox only by its own extension (`.json` is a mailbox to the import, not to a file
+     // manager).
+     let mailbox = path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(mailcraft_engine::io::MAILBOX_EXT));
+diff --git a/apps/mailcraft/src/single_instance_tests.rs b/apps/mailcraft/src/single_instance_tests.rs
+index 12c450b..3433b45 100644
+--- a/apps/mailcraft/src/single_instance_tests.rs
++++ b/apps/mailcraft/src/single_instance_tests.rs
+@@ -392,3 +392,30 @@ fn a_link_from_the_system_is_a_mailto_link_or_nothing() {
+     }
+     let _ = std::fs::remove_dir_all(mailbox.parent().unwrap());
+ }
++
++/// Courier: a PDF is taken from the Aegis apps' own folder, and from nowhere else, whatever it is called or linked as.
++#[test]
++fn only_a_pdf_in_the_aegis_folder_is_taken_to_be_emailed() {
++    use mailcraft_ui_egui::files::pdf_in;
++    let dir = std::env::temp_dir().join(format!("courier-aegis-{}", std::process::id()));
++    let (folder, other) = (dir.join("Email"), dir.join("Private"));
++    std::fs::create_dir_all(folder.join("sub")).unwrap();
++    std::fs::create_dir_all(&other).unwrap();
++    for f in [folder.join("Letter.pdf"), folder.join("Letter.docx"), folder.join("sub").join("Deep.pdf"), other.join("Secret.pdf")] {
++        std::fs::write(f, "%PDF-1.4").unwrap();
++    }
++    let at = || Some(folder.clone());
++    assert!(pdf_in(&folder.join("Letter.pdf"), at()));
++    assert!(!pdf_in(&folder.join("Letter.docx"), at()), "only a PDF");
++    assert!(!pdf_in(&folder.join("sub").join("Deep.pdf"), at()), "not from a folder inside it");
++    assert!(!pdf_in(&other.join("Secret.pdf"), at()));
++    assert!(!pdf_in(&folder.join("..").join("Private").join("Secret.pdf"), at()));
++    assert!(!pdf_in(&folder.join("Missing.pdf"), at()));
++    assert!(!pdf_in(&folder.join("Letter.pdf"), None));
++    #[cfg(unix)]
++    {
++        std::os::unix::fs::symlink(other.join("Secret.pdf"), folder.join("Link.pdf")).unwrap();
++        assert!(!pdf_in(&folder.join("Link.pdf"), at()), "a link out of it leads elsewhere");
++    }
++    let _ = std::fs::remove_dir_all(&dir);
++}
 diff --git a/crates/engine/src/cmd/compose.rs b/crates/engine/src/cmd/compose.rs
-index d2ab5d782..9500b4977 100644
+index d2ab5d7..9500b49 100644
 --- a/crates/engine/src/cmd/compose.rs
 +++ b/crates/engine/src/cmd/compose.rs
 @@ -2494,7 +2494,8 @@ fn send(s: &mut Session, params: &Value) -> CmdResult {
@@ -36,7 +86,7 @@ index d2ab5d782..9500b4977 100644
      // Message-ID, marker and server id, brought up to date and sent there.
      let saved =
 diff --git a/crates/engine/src/cmd/mod.rs b/crates/engine/src/cmd/mod.rs
-index 4221d01d2..6fe6db560 100644
+index 4221d01..6fe6db5 100644
 --- a/crates/engine/src/cmd/mod.rs
 +++ b/crates/engine/src/cmd/mod.rs
 @@ -176,6 +176,7 @@ mod keys_tests;
@@ -56,7 +106,7 @@ index 4221d01d2..6fe6db560 100644
      v.extend(followup::specs());
      v.extend(gmail_move::specs());
 diff --git a/crates/engine/src/cmd/snooze.rs b/crates/engine/src/cmd/snooze.rs
-index 048ebd454..da70206fd 100644
+index 048ebd4..da70206 100644
 --- a/crates/engine/src/cmd/snooze.rs
 +++ b/crates/engine/src/cmd/snooze.rs
 @@ -56,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
@@ -70,7 +120,7 @@ index 048ebd454..da70206fd 100644
      let at = match v.get("until") {
 diff --git a/crates/engine/src/cmd/texta.rs b/crates/engine/src/cmd/texta.rs
 new file mode 100644
-index 000000000..2e09988a7
+index 0000000..2e09988
 --- /dev/null
 +++ b/crates/engine/src/cmd/texta.rs
 @@ -0,0 +1,201 @@
@@ -276,7 +326,7 @@ index 000000000..2e09988a7
 +    }
 +}
 diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
-index dabef6a28..4b32d9adf 100644
+index dabef6a..4b32d9a 100644
 --- a/crates/engine/src/session.rs
 +++ b/crates/engine/src/session.rs
 @@ -1300,6 +1300,11 @@ pub struct Prefs {
@@ -301,7 +351,7 @@ index dabef6a28..4b32d9adf 100644
      }
  }
 diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
-index 0053b61f8..56f2cb25e 100644
+index 0053b61..56f2cb2 100644
 --- a/crates/ui-egui/src/backstage.rs
 +++ b/crates/ui-egui/src/backstage.rs
 @@ -1466,37 +1466,23 @@ fn time_zones(app: &mut MailApp, ui: &mut Ui, prefs: &mailcraft_engine::Prefs) {
@@ -349,7 +399,7 @@ index 0053b61f8..56f2cb25e 100644
          let _ = app.run("ui.dialog", json!({"name": "contributors"}));
      }
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 7e7f4e63e..33d21c6e7 100644
+index 7e7f4e6..33d21c6 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
 @@ -37,6 +37,7 @@ fn diagnostics_pill(ui: &mut Ui, app: &mut MailApp, h: f32) {
@@ -370,7 +420,7 @@ index 7e7f4e63e..33d21c6e7 100644
                  });
              });
 diff --git a/crates/ui-egui/src/credits.rs b/crates/ui-egui/src/credits.rs
-index 11f11bae8..cf841caa8 100644
+index 11f11ba..cf841ca 100644
 --- a/crates/ui-egui/src/credits.rs
 +++ b/crates/ui-egui/src/credits.rs
 @@ -257,10 +257,8 @@ impl Default for View {
@@ -413,7 +463,7 @@ index 11f11bae8..cf841caa8 100644
          });
      });
 diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
-index bf7e51c69..17475d0d5 100644
+index bf7e51c..17475d0 100644
 --- a/crates/ui-egui/src/dialogs.rs
 +++ b/crates/ui-egui/src/dialogs.rs
 @@ -221,25 +221,6 @@ pub enum AboutTab {
@@ -486,7 +536,7 @@ index bf7e51c69..17475d0d5 100644
                  ui.label(
                      egui::RichText::new(crate::i18n::fmt(
 diff --git a/crates/ui-egui/src/files.rs b/crates/ui-egui/src/files.rs
-index e59b03030..8d3281739 100644
+index e59b030..78acfde 100644
 --- a/crates/ui-egui/src/files.rs
 +++ b/crates/ui-egui/src/files.rs
 @@ -642,6 +642,17 @@ fn landed(app: &mut MailApp, path: &str, writing: Option<u64>, let_go: bool) {
@@ -519,8 +569,69 @@ index e59b03030..8d3281739 100644
  /// Whether `path` names a file of mail (.eml or .mbox), by its extension.
  fn is_mail_file(path: &str) -> bool {
      use mailcraft_engine::io::Format;
+@@ -678,6 +694,49 @@ fn wait_to_ask(app: &mut MailApp, path: String) {
+ /// The most calendar and contact files waiting to be asked about; more are left alone.
+ const MOST_WAITING: usize = 32;
+ 
++/// Courier: the folder where the other Aegis apps (Quill, Sumbook…) put a PDF to be emailed, or
++/// `None` where there is none. Their `main.js` (`COURIER_BOX`) names the same one.
++#[cfg(not(target_arch = "wasm32"))]
++pub fn aegis_box() -> Option<std::path::PathBuf> {
++    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
++    let data = if cfg!(target_os = "windows") {
++        var("APPDATA")?
++    } else if cfg!(target_os = "macos") {
++        var("HOME")?.join("Library").join("Application Support")
++    } else {
++        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))?
++    };
++    Some(data.join("Aegis Link").join("Email"))
++}
++
++/// Whether `path` is a PDF in `folder` itself, whatever links lead there. Only such a file is attached to a
++/// new message when the system hands it over: a link or another program can't have any other file attached.
++#[cfg(not(target_arch = "wasm32"))]
++pub fn pdf_in(path: &std::path::Path, folder: Option<std::path::PathBuf>) -> bool {
++    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
++        return false;
++    }
++    let (Some(Ok(folder)), Ok(path)) = (folder.map(std::fs::canonicalize), std::fs::canonicalize(path)) else { return false };
++    path.parent() == Some(folder.as_path()) && path.is_file()
++}
++
++/// A PDF from another Aegis app: a new message with it attached and its name as the subject. The message being
++/// written is saved to Drafts first, as for a `mailto:` link; nothing is sent.
++#[cfg(not(target_arch = "wasm32"))]
++fn email_pdf(app: &mut MailApp, path: &str) {
++    if app.session.compose.as_ref().is_some_and(|c| c.dirty)
++        && let Err(e) = app.run("compose.saveDraft", json!({}))
++    {
++        return app.status(e);
++    }
++    let name = file_name(path);
++    let subject: String = name.rsplit_once('.').map_or(name.as_str(), |(base, _)| base).bytes().map(|b| format!("%{b:02X}")).collect();
++    app.ui.backstage = false;
++    if let Err(e) = app.run("mail.new", json!({"mailto": format!("mailto:?subject={subject}")})).and_then(|_| app.run("compose.attach", json!({"path": path}))) {
++        app.status(e);
++    }
++}
++
+ /// [`MailApp::open_from_system`].
+ pub(crate) fn from_system(app: &mut MailApp, what: &str) {
+     use mailcraft_engine::io::Format;
+@@ -688,6 +747,10 @@ pub(crate) fn from_system(app: &mut MailApp, what: &str) {
+         return subscribe_from_link(app, what);
+     }
+     let path = local_path(what);
++    #[cfg(not(target_arch = "wasm32"))]
++    if pdf_in(std::path::Path::new(&path), aegis_box()) {
++        return email_pdf(app, &path);
++    }
+     match Format::from_extension(&path) {
+         Some(Format::Eml) => {
+             // Read in a window of its own and filed nowhere (#515): the owner keeps it with Move
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index f7168fbed..95b71306e 100644
+index f7168fb..95b7130 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
 @@ -3549,6 +3549,13 @@ impl MailApp {
@@ -538,7 +649,7 @@ index f7168fbed..95b71306e 100644
          if let (Ok(v), "mail.viewSource" | "mail.details") = (&r, id) {
              self.show_source(v);
 diff --git a/crates/ui-egui/src/product_names_tests.rs b/crates/ui-egui/src/product_names_tests.rs
-index 9e27879c4..d63314334 100644
+index 9e27879..d633143 100644
 --- a/crates/ui-egui/src/product_names_tests.rs
 +++ b/crates/ui-egui/src/product_names_tests.rs
 @@ -109,7 +109,7 @@ fn app() -> MailApp {
@@ -551,7 +662,7 @@ index 9e27879c4..d63314334 100644
          }
      }
 diff --git a/crates/ui-egui/src/report_problem.rs b/crates/ui-egui/src/report_problem.rs
-index 2a32d4725..d9be8feaa 100644
+index 2a32d47..d9be8fe 100644
 --- a/crates/ui-egui/src/report_problem.rs
 +++ b/crates/ui-egui/src/report_problem.rs
 @@ -194,6 +194,11 @@ pub(crate) fn ui_command(app: &mut MailApp, id: &str, p: &Value) -> Option<Resul
@@ -586,7 +697,7 @@ index 2a32d4725..d9be8feaa 100644
 +    }
 +}
 diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
-index 0b3abc6f1..f697a967d 100644
+index 0b3abc6..f697a96 100644
 --- a/crates/ui-egui/src/ribbon.rs
 +++ b/crates/ui-egui/src/ribbon.rs
 @@ -134,7 +134,7 @@ impl From<Mode> for String {
@@ -771,7 +882,7 @@ index 0b3abc6f1..f697a967d 100644
              if ui.add(egui::Button::new(tl!("Top Level")).min_size(vec2(200.0, 0.0))).clicked() {
                  let _ = app.run("folder.move", json!({"parent": null}));
 diff --git a/crates/ui-egui/src/ribbon/fit_tests.rs b/crates/ui-egui/src/ribbon/fit_tests.rs
-index 067dbc3a8..1a483bc01 100644
+index 067dbc3..1a483bc 100644
 --- a/crates/ui-egui/src/ribbon/fit_tests.rs
 +++ b/crates/ui-egui/src/ribbon/fit_tests.rs
 @@ -155,7 +155,7 @@ fn window(size_percent: u32) -> Window {
@@ -784,7 +895,7 @@ index 067dbc3a8..1a483bc01 100644
          }
      }
 diff --git a/crates/ui-egui/src/send_receive.rs b/crates/ui-egui/src/send_receive.rs
-index 193f5a0af..7d4f84312 100644
+index 193f5a0..7d4f843 100644
 --- a/crates/ui-egui/src/send_receive.rs
 +++ b/crates/ui-egui/src/send_receive.rs
 @@ -57,10 +57,8 @@ pub(crate) fn after(app: &mut MailApp, id: &str, r: &Result<Value, String>) {
@@ -801,7 +912,7 @@ index 193f5a0af..7d4f84312 100644
              let Some(url) = v.get("url").and_then(Value::as_str).filter(|u| u.starts_with(mailcraft_engine::cmd::help::REPOSITORY)) else {
                  return;
 diff --git a/crates/ui-egui/src/send_receive_tests.rs b/crates/ui-egui/src/send_receive_tests.rs
-index 989df0faf..31a9b1f54 100644
+index 989df0f..31a9b1f 100644
 --- a/crates/ui-egui/src/send_receive_tests.rs
 +++ b/crates/ui-egui/src/send_receive_tests.rs
 @@ -108,6 +108,7 @@ fn work_offline_is_not_undone_and_is_kept_with_the_window_settings() {
@@ -813,7 +924,7 @@ index 989df0faf..31a9b1f54 100644
      let (mut a, _, _) = window();
      let help = a.run("help.help", json!({})).unwrap();
 diff --git a/crates/ui-egui/src/tests.rs b/crates/ui-egui/src/tests.rs
-index 8f159da81..4afc07813 100644
+index 8f159da..4afc078 100644
 --- a/crates/ui-egui/src/tests.rs
 +++ b/crates/ui-egui/src/tests.rs
 @@ -478,6 +478,7 @@ fn everything_lays_out_without_panicking() {

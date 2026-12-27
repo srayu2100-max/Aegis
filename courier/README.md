@@ -16,7 +16,11 @@ bash courier/engine.sh /tmp/engine      # needs Python with Pillow
 bash courier/mac.sh /tmp/engine         # on a Mac, with Rust
 ```
 
-To release: raise `version` in `courier.json` on `main`, then publish a release named `courier-v` and that version.
+**From the other Aegis apps:** File › Email as PDF in Quill, Sumbook, Stage, PDF, Blueprint and Netprint starts a message in Courier with
+the PDF attached. Courier attaches a file handed to it only from their own folder (`Aegis Link/Email`), so a web link or another
+program can't make it attach anything else.
+
+Courier's files are on every release of the other apps (`offline-v…`). To release it by itself: raise `version` in `courier.json` on `main`, then publish a release named `courier-v` and that version.
 
 ## Sign in with Microsoft and Google
 

@@ -75,7 +75,8 @@ async function openIn(k, file = null, run = "") {
   const a = sister(k); if (!a) return false; let note = null;
   if (file && RUNS.includes(run)) { await fsp.mkdir(LINK, { recursive: true }); note = path.join(LINK, `${k}-${Date.now()}.json`); await fsp.writeFile(note, JSON.stringify({ file: path.resolve(file), run, at: Date.now() })); }
   const at = whereIs(a); let ok = false;
-  if (TEST_APPS) ok = !!at && await start(process.execPath, [...process.argv.slice(1).filter(x => x.startsWith("--")), at, ...(file ? [file] : [])]);
+  if (TEST_APPS && k === "mail") ok = !!at && await start(at, file ? [file] : []);
+  else if (TEST_APPS) ok = !!at && await start(process.execPath, [...process.argv.slice(1).filter(x => x.startsWith("--")), at, ...(file ? [file] : [])]);
   else if (MAC) ok = await new Promise(done => execFile("/usr/bin/open", [...(at ? ["-a", at] : ["-b", a.id]), ...(file ? [file] : [])], (e) => done(!e))); // -b finds an app kept somewhere else
   else if (at) ok = await start(at, file ? [file] : []);
   if (!ok && note) await fsp.rm(note, { force: true }); return ok;
@@ -176,10 +177,19 @@ const ACTIONS = ["sign", "signOthers", "approve", "file"];
 ipcMain.handle("aegis:paperless", async (e, f) => { of(e); if (!f || !f.bytes) { if (await talioSend({ action: "requests" })) return { name: "", talio: true }; await shell.openExternal(TALIO); return { name: "" }; }
   const file = await keep(f, "Paperless"), name = path.basename(file); if (await talioSend({ action: ACTIONS.includes(f.action) ? f.action : "sign", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
   shell.showItemInFolder(file); await shell.openExternal(TALIO); return { name }; });
-// Email: the person's own mail program, or Talio's Mail Service, which can attach the PDF by itself.
+// Email: Courier, which takes a PDF only from COURIER_BOX (courier/courier.patch, files.rs aegis_box) and starts a message with
+// it; the person's own mail program; or Talio's Mail Service, which can attach the PDF by itself.
+const COURIER_BOX = path.join(LINK, "Email");
+async function toCourier(file) {
+  await fsp.mkdir(COURIER_BOX, { recursive: true }); const old = Date.now() - 86400000;
+  for (const n of await fsp.readdir(COURIER_BOX)) { const p = path.join(COURIER_BOX, n), s = await fsp.stat(p).catch(() => null); if (s && s.isFile() && s.mtimeMs < old) await fsp.rm(p, { force: true }); }
+  const to = path.join(COURIER_BOX, await free(COURIER_BOX, path.basename(file))); await fsp.writeFile(to, await fsp.readFile(file)); return openIn("mail", to);
+}
 ipcMain.handle("aegis:mail", async (e, f) => { const w = of(e), file = await keep(f), name = path.basename(file);
-  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: "Talio attaches the PDF for you (sign in, up to 1 MB). With your own mail program, you drag the PDF into the message.", buttons: ["Send with Talio", "Use My Mail Program", "Cancel"], defaultId: 0, cancelId: 2, noLink: true });
-  if (r.response === 2) return { name: "" }; if (r.response === 0 && await talioSend({ action: "email", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
+  const here = !!whereIs(sister("mail")), ways = [...(here ? ["Courier"] : []), "Send with Talio", "My Mail Program", "Cancel"];
+  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: `${here ? "Courier and Talio attach" : "Talio attaches"} the PDF for you (Talio: sign in, up to 1 MB). With your own mail program, you drag the PDF into the message.`, buttons: ways, defaultId: 0, cancelId: ways.length - 1, noLink: true }), way = ways[r.response];
+  if (!way || way === "Cancel") return { name: "" }; if (way === "Courier" && await toCourier(file)) return { name, courier: true };
+  if (way === "Send with Talio" && await talioSend({ action: "email", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
   shell.showItemInFolder(file); await shell.openExternal(`mailto:?subject=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}`); return { name }; });
 // Sumbook › Send Emails: one to each row. Talio shows them and asks before anything goes.
 ipcMain.handle("aegis:mails", async (e, list) => { of(e); const l = (Array.isArray(list) ? list : []).slice(0, 500).map(x => ({ to: String(x.to || "").slice(0, 200), subject: String(x.subject || "").slice(0, 250), text: String(x.text || "").slice(0, 20000) })); return l.length ? talioSend({ action: "mails", list: l }) : false; });

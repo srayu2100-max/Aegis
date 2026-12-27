@@ -1,6 +1,7 @@
 # Makes Courier (courier/), the email app, for Mac and Windows.
 #   - Publish a release named courier-v<the version in courier/courier.json>: the files are made, tried on a Mac and on
 #     Windows, and then put on that release.
+#   - A release of the other apps (offline-v…) gets Courier's files too, so all seven are together.
 #   - A pull request that changes courier/ makes and tries them too; they are under the run's Artifacts.
 name: Build Courier
 on:
@@ -20,11 +21,11 @@ env:
   MAILCRAFT_GOOGLE_CLIENT_ID: ${{ vars.COURIER_GOOGLE_CLIENT_ID }}
 jobs:
   engine:
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'courier-v')
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'courier-v') || startsWith(github.event.release.tag_name, 'offline-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - if: github.event_name == 'release'
+      - if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'courier-v')
         run: test "$TAG" = "courier-v$(python3 -c 'import json; print(json.load(open("courier/courier.json"))["version"])')" || { echo "::error::The release must be named courier-v and the version in courier/courier.json"; exit 1; }
         env: { TAG: "${{ github.event.release.tag_name }}" }
       - run: pip install --break-system-packages -q pillow && bash courier/engine.sh engine && tar czf engine.tgz --exclude=.git engine

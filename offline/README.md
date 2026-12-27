@@ -12,8 +12,8 @@ computer's own program opens the file meanwhile.
 Requests, Email as PDF and Sumbook's Send Emails open **Talio in a window of its own**: the person signs in there as always,
 and the document is already in place (`talio-preload.js`; Talio-Enterprise-Suite `src/aegis/Link.tsx`). They check and press
 send themselves. When Talio can't take it (no internet, an older Talio), the PDF waits in **Documents › Aegis › Paperless**
-and the browser opens. The window names itself `AegisApps/<version>`, which Talio's "only in Horizon Browser" rule lets in
-(`app/gate.js`). Courier, AI and editing together are still in Talio only.
+and the browser opens. File › Email as PDF can also use Courier, when it is installed: it starts a message with the PDF attached. The window names itself `AegisApps/<version>`, which Talio's "only in Horizon Browser" rule lets in
+(`app/gate.js`). AI and editing together are still in Talio only.
 
 **Reading scans (OCRX)** is in PDF, with all its languages (`talio/ocr`), and works without internet.
 
