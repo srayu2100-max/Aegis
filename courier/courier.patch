@@ -1,0 +1,834 @@
+diff --git a/apps/mailcraft/src/main.rs b/apps/mailcraft/src/main.rs
+index dfbfd4344..6bea46470 100644
+--- a/apps/mailcraft/src/main.rs
++++ b/apps/mailcraft/src/main.rs
+@@ -1733,15 +1733,12 @@ fn services(
+         microsoft_client_id: microsoft_client_id(),
+         google_client_id: google_client_id(),
+         google_client_secret: google_client_secret(),
+-        // Whether a new version is out: GitHub is asked about this build's repository and told
+-        // nothing else, once a day when the owner wants that, or when they press Check for Updates.
+-        update_check: Some(Box::new(move |pre_releases| {
+-            background(&update_ctx, "update check", move || mailcraft_net::update::latest(pre_releases).map_err(|e| e.to_string()))
+-        })),
++        // Courier: Horizon Browser and the Aegis releases bring new versions; the app never looks for one itself.
++        update_check: None,
+         // A build that isn't one of the project's packages (they name their commit) never asks.
+         development_build: build_sha() == "dev",
+         // A copy that updates itself downloads a newer release, checked by its signature.
+-        update_download: updates.map(|updates| update_download(&download_ctx, updates.clone())),
++        update_download: None,
+         updates_turned_off_by_organisation: updater::turned_off_by_organisation(),
+         // The system's language, for an interface language left on Automatic.
+         system_locale: system_locale::system_locale(),
+diff --git a/crates/engine/src/cmd/compose.rs b/crates/engine/src/cmd/compose.rs
+index d2ab5d782..9500b4977 100644
+--- a/crates/engine/src/cmd/compose.rs
++++ b/crates/engine/src/cmd/compose.rs
+@@ -2494,7 +2494,8 @@ fn send(s: &mut Session, params: &Value) -> CmdResult {
+ 
+ /// Send, with the Send time Delay Delivery gave the message (#950), or the wait Undo Send adds.
+ pub(super) fn send_now(s: &mut Session) -> CmdResult {
+-    let c = s.compose.clone().ok_or_else(|| fail("no message is being written"))?;
++    let mut c = s.compose.clone().ok_or_else(|| fail("no message is being written"))?;
++    super::texta::add_auto(&mut c, &s.prefs);
+     // A draft of a Microsoft account goes as the draft its server has (R3.4.2): the same
+     // Message-ID, marker and server id, brought up to date and sent there.
+     let saved =
+diff --git a/crates/engine/src/cmd/mod.rs b/crates/engine/src/cmd/mod.rs
+index 4221d01d2..6fe6db560 100644
+--- a/crates/engine/src/cmd/mod.rs
++++ b/crates/engine/src/cmd/mod.rs
+@@ -176,6 +176,7 @@ mod keys_tests;
+ #[cfg(test)]
+ mod leave_compose_tests;
+ pub mod mail;
++pub mod texta;
+ #[cfg(test)]
+ mod message_summary_tests;
+ #[cfg(test)]
+@@ -319,6 +320,7 @@ pub fn registry() -> Registry {
+     v.extend(help::specs());
+     v.extend(edit::specs());
+     v.extend(mail::specs());
++    v.extend(texta::specs());
+     v.extend(snooze::specs());
+     v.extend(followup::specs());
+     v.extend(gmail_move::specs());
+diff --git a/crates/engine/src/cmd/snooze.rs b/crates/engine/src/cmd/snooze.rs
+index 048ebd454..da70206fd 100644
+--- a/crates/engine/src/cmd/snooze.rs
++++ b/crates/engine/src/cmd/snooze.rs
+@@ -56,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
+ /// The Return time `until` names: a number of seconds since 1970 (UTC), or a date and time like
+ /// 2026-10-11T09:00: in the zone the calendar is shown in (so that a time across a change of the
+ /// clocks is the wall-clock time written), or with its own offset.
+-fn until(s: &Session, v: &Value) -> Result<i64, crate::CmdError> {
++pub(crate) fn until(s: &Session, v: &Value) -> Result<i64, crate::CmdError> {
+     let now = s.now();
+     let wrong = || bad("`until` is a time: seconds since 1970 (UTC), or a date and time like 2026-10-11T09:00");
+     let at = match v.get("until") {
+diff --git a/crates/engine/src/cmd/texta.rs b/crates/engine/src/cmd/texta.rs
+new file mode 100644
+index 000000000..2e09988a7
+--- /dev/null
++++ b/crates/engine/src/cmd/texta.rs
+@@ -0,0 +1,201 @@
++//! Texta (owner, 1–2 Dec 2026, draft approved): Talio's own time-saving tools for MailCraft, like Kutools for Outlook.
++
++use std::collections::HashSet;
++
++use mailcraft_model::Id;
++use serde_json::{Value, json};
++
++use crate::{CmdResult, CommandSpec, Session, p};
++
++pub fn specs() -> Vec<CommandSpec> {
++    vec![
++        CommandSpec::new("texta.deleteDuplicates", "Delete Duplicate Emails", "Texta › Folders", delete_duplicates)
++            .params(r#"{"folder"?: number} (default: the folder in view)"#),
++        CommandSpec::new("texta.countUnread", "Count Unread", "Texta › Folders", count_unread).pure().params(r#"{} → {total, folders: [{id, name, unread}], message}"#),
++        CommandSpec::new("texta.mergeFolders", "Merge Folders", "Texta › Folders", merge_folders)
++            .params(r#"{"from": number, "into": number, "deleteEmpty"?: bool (default true)} — every message of `from` moves into `into`"#),
++        CommandSpec::new("texta.sendSeparately", "Send Separately", "Texta › Send", send_separately)
++            .when_writing(super::needs_compose)
++            .params(r#"{} — the message being written goes to each To address as a message of its own; Cc and Bcc are left out"#),
++        CommandSpec::new("texta.autoCcBcc", "Automatic CC/BCC", "Texta › Send", auto_cc_bcc)
++            .params(r#"{"cc"?: text, "bcc"?: text} — added to every message sent from now on; empty turns it off. {} answers what is set"#),
++    ]
++}
++
++/// The same email twice in one folder (the same Message-ID, or with none, the same sender, subject and time): the
++/// later copies go to Deleted Items, so they can be moved back.
++fn delete_duplicates(s: &mut Session, v: &Value) -> CmdResult {
++    let folder = p::id(v, "folder").unwrap_or(s.view.folder);
++    let mut seen = HashSet::new();
++    let mut dups: Vec<Id> = Vec::new();
++    let mut list: Vec<_> = s.mailbox.messages_in(folder).map(|m| (m.date, m.id, m.message_id.trim().to_string(), m.from.email.to_lowercase(), m.subject.clone())).collect();
++    list.sort_by_key(|x| x.0);
++    for (date, id, mid, from, subject) in list {
++        let key = if mid.is_empty() { format!("{from}\u{1}{subject}\u{1}{date:?}") } else { mid };
++        if !seen.insert(key) {
++            dups.push(id);
++        }
++    }
++    if dups.is_empty() {
++        return Ok(json!({"deleted": 0}));
++    }
++    s.run("mail.delete", &json!({"ids": dups}))?;
++    Ok(json!({"deleted": dups.len()}))
++}
++
++/// Unread mail, folder by folder (those with any), and in all.
++fn count_unread(s: &mut Session, _v: &Value) -> CmdResult {
++    let mut total = 0usize;
++    let mut out = Vec::new();
++    for f in &s.mailbox.folders {
++        let n = s.mailbox.unread_count(f.id);
++        if n > 0 {
++            total += n;
++            out.push(json!({"id": f.id, "name": f.name, "unread": n}));
++        }
++    }
++    let list = out.iter().map(|f| format!("{} {}", f["name"].as_str().unwrap_or(""), f["unread"])).collect::<Vec<_>>().join(", ");
++    let message = if total == 0 { "No unread mail.".to_string() } else { format!("{total} unread: {list}.") };
++    Ok(json!({"total": total, "folders": out, "message": message}))
++}
++
++/// Every message of one folder moves into another of the same account; the emptied folder goes to
++/// Deleted Items when it has no folders of its own.
++fn merge_folders(s: &mut Session, v: &Value) -> CmdResult {
++    let from = p::id(v, "from").ok_or_else(|| super::fail("choose the folder to merge"))?;
++    let into = p::id(v, "into").ok_or_else(|| super::fail("choose the folder to merge it into"))?;
++    if from == into {
++        return Err(super::fail("choose two different folders"));
++    }
++    let (fa, fb) = (s.mailbox.folder(from).cloned(), s.mailbox.folder(into).cloned());
++    let (Some(fa), Some(fb)) = (fa, fb) else { return Err(super::fail("that folder is gone")) };
++    if fa.account != fb.account {
++        return Err(super::fail("both folders must be in the same account"));
++    }
++    let ids: Vec<Id> = s.mailbox.messages_in(from).map(|m| m.id).collect();
++    if !ids.is_empty() {
++        s.run("mail.move", &json!({"folder": into, "ids": ids}))?;
++    }
++    let has_children = s.mailbox.folders.iter().any(|f| f.parent == Some(from));
++    let mut deleted = false;
++    if p::bool(v, "deleteEmpty").unwrap_or(true) && !has_children && fa.kind == mailcraft_model::FolderKind::Custom && s.mailbox.messages_in(from).next().is_none() {
++        deleted = s.run("folder.delete", &json!({"id": from})).is_ok();
++    }
++    let n = ids.len();
++    Ok(json!({"moved": n, "deleted": deleted, "message": format!("{n} message{} moved from {} into {}.{}", if n == 1 { "" } else { "s" }, fa.name, fb.name, if deleted { " The empty folder was deleted." } else { "" })}))
++}
++
++/// The addresses of a To line, one each (commas and semicolons outside quotes and <…> split them).
++fn addresses(line: &str) -> Vec<String> {
++    let (mut out, mut cur, mut quote, mut angle) = (Vec::new(), String::new(), false, false);
++    for ch in line.chars() {
++        match ch {
++            '"' => quote = !quote,
++            '<' if !quote => angle = true,
++            '>' if !quote => angle = false,
++            ',' | ';' if !quote && !angle => {
++                if !cur.trim().is_empty() {
++                    out.push(cur.trim().to_string());
++                }
++                cur.clear();
++                continue;
++            }
++            _ => {}
++        }
++        cur.push(ch);
++    }
++    if !cur.trim().is_empty() {
++        out.push(cur.trim().to_string());
++    }
++    out
++}
++
++/// Send Separately: one message for each To address, so nobody sees who else it went to.
++fn send_separately(s: &mut Session, _v: &Value) -> CmdResult {
++    let c = s.compose.clone().ok_or_else(|| super::fail("no message is being written"))?;
++    let to = addresses(&c.to);
++    if to.len() < 2 {
++        s.run("compose.send", &json!({}))?;
++        return Ok(json!({"sent": 1, "message": "Sent."}));
++    }
++    let mut sent = 0usize;
++    for (i, addr) in to.iter().enumerate() {
++        let mut one = c.clone();
++        one.to = addr.clone();
++        one.cc.clear();
++        one.bcc.clear();
++        if i > 0 {
++            one.draft = None;
++        }
++        s.compose = Some(one);
++        s.run("compose.send", &json!({}))?;
++        sent += 1;
++    }
++    Ok(json!({"sent": sent, "message": format!("Sent as {sent} separate messages.")}))
++}
++
++fn auto_cc_bcc(s: &mut Session, v: &Value) -> CmdResult {
++    let mut prefs = s.prefs.clone();
++    if let Some(cc) = p::str(v, "cc") {
++        prefs.auto_cc = cc.trim().to_string();
++    }
++    if let Some(bcc) = p::str(v, "bcc") {
++        prefs.auto_bcc = bcc.trim().to_string();
++    }
++    s.prefs = prefs;
++    let (cc, bcc) = (s.prefs.auto_cc.clone(), s.prefs.auto_bcc.clone());
++    let message = match (cc.is_empty(), bcc.is_empty()) {
++        (true, true) => "Automatic CC/BCC is off.".to_string(),
++        (false, true) => format!("Every message you send is copied to {cc}."),
++        (true, false) => format!("Every message you send is blind-copied to {bcc}."),
++        (false, false) => format!("Every message you send is copied to {cc} and blind-copied to {bcc}."),
++    };
++    Ok(json!({"cc": cc, "bcc": bcc, "message": message}))
++}
++
++/// Adds the automatic CC and BCC to a message about to go, leaving out addresses already on it.
++pub(crate) fn add_auto(c: &mut crate::Compose, prefs: &crate::Prefs) {
++    let on_it: Vec<String> = [&c.to, &c.cc, &c.bcc].iter().flat_map(|l| addresses(l)).map(|a| a.to_lowercase()).collect();
++    for (extra, line) in [(&prefs.auto_cc, &mut c.cc), (&prefs.auto_bcc, &mut c.bcc)] {
++        for a in addresses(extra) {
++            if !on_it.iter().any(|x| x.contains(&a.to_lowercase())) {
++                if !line.trim().is_empty() {
++                    line.push_str(", ");
++                }
++                line.push_str(&a);
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use serde_json::json;
++
++    #[test]
++    fn the_sample_inbox_has_no_duplicates_and_a_second_run_deletes_nothing() {
++        let t: i64 = 1_790_000_000;
++        let mut s = crate::Session::at(crate::sample::mailbox(t, 0), t, 0);
++        s.run("texta.deleteDuplicates", &json!({})).unwrap();
++        let r = s.run("texta.deleteDuplicates", &json!({})).unwrap();
++        assert_eq!(r["deleted"], 0);
++    }
++
++    #[test]
++    fn addresses_split_outside_quotes_and_auto_cc_skips_those_on_the_message() {
++        assert_eq!(super::addresses(r#""Smith, Ann" <ann@x.la>; bob@x.la, "#), vec![r#""Smith, Ann" <ann@x.la>"#.to_string(), "bob@x.la".to_string()]);
++        let prefs = crate::Prefs { auto_cc: "hr@x.la".into(), auto_bcc: "bob@x.la".into(), ..Default::default() };
++        let t: i64 = 1_790_000_000;
++        let mut s = crate::Session::at(crate::sample::mailbox(t, 0), t, 0);
++        s.run("mail.new", &json!({})).unwrap();
++        let mut c = s.compose.clone().unwrap();
++        c.to = "bob@x.la".into();
++        super::add_auto(&mut c, &prefs);
++        assert_eq!(c.cc, "hr@x.la");
++        assert_eq!(c.bcc, "");
++        let r = s.run("texta.countUnread", &json!({})).unwrap();
++        assert!(r["message"].as_str().unwrap().contains("unread"));
++        let r = s.run("texta.autoCcBcc", &json!({"cc": "hr@x.la"})).unwrap();
++        assert_eq!(r["cc"], "hr@x.la");
++    }
++}
+diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
+index dabef6a28..4b32d9adf 100644
+--- a/crates/engine/src/session.rs
++++ b/crates/engine/src/session.rs
+@@ -1300,6 +1300,11 @@ pub struct Prefs {
+     /// through [`Prefs::undo_send`], which keeps it to what the choice offers.
+     #[serde(skip_serializing_if = "is_zero_u8")]
+     pub undo_send_secs: u8,
++    /// Texta › Automatic CC/BCC (Talio, 2 Dec 2026): added to every message sent; empty for none.
++    #[serde(skip_serializing_if = "String::is_empty")]
++    pub auto_cc: String,
++    #[serde(skip_serializing_if = "String::is_empty")]
++    pub auto_bcc: String,
+ }
+ 
+ /// The longest wait File › Options takes before a message in the reading pane is marked read, in
+@@ -1350,6 +1355,8 @@ impl Default for Prefs {
+             collapsed_before_kinds: BTreeMap::new(),
+             older_by_month: false,
+             undo_send_secs: 0,
++            auto_cc: String::new(),
++            auto_bcc: String::new(),
+         }
+     }
+ }
+diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
+index 0053b61f8..56f2cb25e 100644
+--- a/crates/ui-egui/src/backstage.rs
++++ b/crates/ui-egui/src/backstage.rs
+@@ -1466,37 +1466,23 @@ fn time_zones(app: &mut MailApp, ui: &mut Ui, prefs: &mailcraft_engine::Prefs) {
+     });
+ }
+ 
+-/// Everyone who has worked on MailCraft, on GitHub.
+-pub(crate) const CONTRIBUTORS_LINK: &str = "https://github.com/UCSLabs/mailcraft/graphs/contributors";
+-
+-/// The line of About that credits the people who made the program: a link to the project's
+-/// contributors, shown as where it leads, in one piece.
+-pub(crate) fn contributors(ui: &mut Ui) {
+-    crate::rtl::line_wrapped(ui, |ui| {
+-        ui.spacing_mut().item_spacing.x = 6.0;
+-        ui.label(tl!("Made by its contributors:"));
+-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+-        let shown = CONTRIBUTORS_LINK.trim_start_matches("https://");
+-        if ui.link(shown).on_hover_text(CONTRIBUTORS_LINK).clicked() {
+-            ui.ctx().open_url(egui::OpenUrl::new_tab(CONTRIBUTORS_LINK));
+-        }
+-    });
+-}
+-
+ fn about(app: &mut MailApp, ui: &mut Ui, t: &Tokens) {
+     heading(ui, tl!("About MailCraft"), t);
++    section(ui, tl!("Product Information"), t);
++    ui.label(egui::RichText::new("MailCraft").font(semibold(20.0)).color(t.text));
+     ui.label(egui::RichText::new(crate::i18n::fmt(tl!("Version {version}"), &[("version", env!("CARGO_PKG_VERSION"))])).color(t.text_dim));
+     ui.label(tl!(
+         "Mail, calendar, people and tasks, written from scratch in Rust. It runs natively on macOS, Windows, Linux and BSD, and in the browser."
+     ));
+     ui.label(tl!("Open source under the MIT License or the Apache License 2.0, at your option."));
++    ui.label("Open source from UCS Care Group, developed further by Talio.");
+     if app.services.update_check.is_some() {
+         section(ui, tl!("Updates"), t);
+         crate::updates::about(app, ui, t);
+     }
+-    section(ui, tl!("Contributors"), t);
+-    contributors(ui);
+-    if ui.button(tl!("Show Contributors")).clicked() {
++    section(ui, tl!("Credits"), t);
++    ui.label(tl!("The people who built MailCraft."));
++    if ui.button(tl!("Credits")).clicked() {
+         app.ui.backstage = false;
+         let _ = app.run("ui.dialog", json!({"name": "contributors"}));
+     }
+diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
+index 7e7f4e63e..33d21c6e7 100644
+--- a/crates/ui-egui/src/chrome.rs
++++ b/crates/ui-egui/src/chrome.rs
+@@ -37,6 +37,7 @@ fn diagnostics_pill(ui: &mut Ui, app: &mut MailApp, h: f32) {
+ 
+ /// "Report a Problem", beside Copy Diagnostics: the same command as Help › Report a Problem,
+ /// which opens its window ([`crate::report_problem`]).
++#[allow(dead_code)]
+ fn report_pill(ui: &mut Ui, app: &mut MailApp, h: f32) {
+     let tip = tl!("Tell MailCraft's makers what went wrong, on GitHub or by email. You check the report and send it yourself.");
+     pill(ui, app, h, "report", tl!("Report a Problem"), tip, "ui.reportProblem");
+@@ -405,8 +406,6 @@ pub fn title_bar(app: &mut MailApp, ui: &mut Ui) {
+                     }
+                     ui.add_space(8.0);
+                     diagnostics_pill(ui, app, avatar_h.min(PILL));
+-                    ui.add_space(4.0);
+-                    report_pill(ui, app, avatar_h.min(PILL));
+                     right_start = ui.min_rect().min.x;
+                 });
+             });
+diff --git a/crates/ui-egui/src/credits.rs b/crates/ui-egui/src/credits.rs
+index 11f11bae8..cf841caa8 100644
+--- a/crates/ui-egui/src/credits.rs
++++ b/crates/ui-egui/src/credits.rs
+@@ -257,10 +257,8 @@ impl Default for View {
+ 
+ /// A name that leads to the contributor's GitHub profile, with everything known in its tooltip.
+ fn name_link(ui: &mut egui::Ui, c: &Contributor, names: NameMode) {
+-    let url = c.url();
+-    if ui.link(c.name(names)).on_hover_text(format!("{}\n{url}", c.summary())).clicked() {
+-        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+-    }
++    // Talio: the name only, no link to GitHub.
++    ui.label(c.name(names)).on_hover_text(c.summary());
+ }
+ 
+ /// About ▸ Contributors: a name toggle, a sort, and the list as a grab bag or a table.
+@@ -330,24 +328,18 @@ pub fn testers_ui(ui: &mut egui::Ui, t: &Tokens) {
+         crate::rtl::line_wrapped(ui, |ui| {
+             if TESTERS.is_empty() {
+                 ui.label(RichText::new(tl!("No testers credited yet.")).color(t.text_dim));
+-                if ui.link(tl!("Want to be one? Sign up in #11")).on_hover_text(TESTERS_SIGN_UP).clicked() {
+-                    ui.ctx().open_url(egui::OpenUrl::new_tab(TESTERS_SIGN_UP));
+-                }
+                 return;
+             }
+             for (i, tester) in TESTERS.iter().enumerate() {
+                 if i > 0 {
+                     ui.label(RichText::new("·").color(t.text_dim));
+                 }
+-                let url = tester.url();
+                 let who = if tester.since.is_empty() {
+                     format!("@{}", tester.login)
+                 } else {
+                     crate::i18n::fmt(tl!("@{login}, testing since {since}"), &[("login", tester.login), ("since", tester.since)])
+                 };
+-                if ui.link(tester.name()).on_hover_text(format!("{who}\n{url}")).clicked() {
+-                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+-                }
++                ui.label(tester.name()).on_hover_text(who);
+             }
+         });
+     });
+diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
+index bf7e51c69..17475d0d5 100644
+--- a/crates/ui-egui/src/dialogs.rs
++++ b/crates/ui-egui/src/dialogs.rs
+@@ -221,25 +221,6 @@ pub enum AboutTab {
+     Testers,
+ }
+ 
+-/// The UCS Labs monogram for About (white on a dark theme, dark on a light one), made once per
+-/// theme and kept in the context. `None` when the picture can't be read (About then shows the text only).
+-fn labs_mark(ctx: &egui::Context, dark: bool) -> Option<egui::TextureHandle> {
+-    // Trademark files (`assets/trademarks/`, `TRADEMARKS.md`): not under the project licence.
+-    const DARK_INK: &[u8] = include_bytes!("../../../assets/trademarks/ucs-labs-monogram-128.png");
+-    const WHITE_INK: &[u8] = include_bytes!("../../../assets/trademarks/ucs-labs-monogram-white-128.png");
+-    let id = egui::Id::unique(if dark { "mailcraft-labs-mark-white" } else { "mailcraft-labs-mark-dark" });
+-    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+-        return Some(texture);
+-    }
+-    let png = if dark { WHITE_INK } else { DARK_INK };
+-    let rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.into_rgba8();
+-    let size = [usize::try_from(rgba.width()).ok()?, usize::try_from(rgba.height()).ok()?];
+-    let texture =
+-        ctx.load_texture("mailcraft-labs-mark", egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()), egui::TextureOptions::LINEAR);
+-    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+-    Some(texture)
+-}
+-
+ /// What a [`Dialog::Confirm`] asks.
+ pub struct Question {
+     pub title: String,
+@@ -519,8 +500,8 @@ impl Dialog {
+             },
+             "contributors" => Dialog::About(AboutTab::Contributors),
+             // (Never over a report being written or on its way.)
+-            "reportProblem" if matches!(&app.dialog, Some(Dialog::ReportProblem(d)) if d.busy()) => return None,
+-            "reportProblem" => Dialog::ReportProblem(Box::new(crate::report_problem::Draft::new(app, params))),
++            // Talio: no Report a Problem window (it reports to MailCraft's makers).
++            "reportProblem" => return None,
+             "testers" => Dialog::About(AboutTab::Testers),
+             // An item that repeats is asked about before it opens: just this one, or the series?
+             "editEvent" if opening_question(app, params).is_some() => {
+@@ -3319,11 +3300,9 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
+             };
+             let open = window(ctx, tl!("About MailCraft"), width, |ui| {
+                 ui.horizontal(|ui| {
+-                    for (which, label) in [
+-                        (AboutTab::About, tl_later!("About")),
+-                        (AboutTab::Contributors, tl_later!("Contributors")),
+-                        (AboutTab::Testers, tl_later!("Testers")),
+-                    ] {
++                    // Talio (owner, 28 Nov 2026): only About is shown; the Contributors and Models tabs are taken out.
++                    *tab = AboutTab::About;
++                    for (which, label) in [(AboutTab::About, "About")] {
+                         if ui.selectable_label(*tab == which, tl!(label)).clicked() {
+                             *tab = which;
+                         }
+@@ -3349,15 +3328,8 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
+                     egui::RichText::new(crate::i18n::fmt(tl!("Version {version}"), &[("version", env!("CARGO_PKG_VERSION"))])).color(t.text_dim),
+                 );
+                 ui.label(tl!("Mail, calendar, people and tasks, written from scratch in Rust."));
+-                ui.horizontal(|ui| {
+-                    if let Some(mark) = labs_mark(ui.ctx(), t.dark) {
+-                        ui.add(egui::Image::new(&mark).fit_to_exact_size(vec2(22.0, 22.0)));
+-                    }
+-                    ui.label(egui::RichText::new(tl!("Made by UCS Labs")).color(t.text_dim));
+-                });
+-                crate::backstage::contributors(ui);
++                ui.label("Based on @@MC@@, open source from UCS Care Group, developed further by Talio.");
+                 ui.label(tl!("Open source under the MIT License or the Apache License 2.0, at your option. The interface fonts are Inter, Source Sans 3 and JetBrains Mono (SIL Open Font License). Every icon is drawn in code."));
+-                ui.label(tl!("The UCS Labs name and logo are trademarks of UCS Care Group Limited; see TRADEMARKS.md."));
+                 let parity = mailcraft_engine::catalog::parity(&app.session.registry);
+                 ui.label(
+                     egui::RichText::new(crate::i18n::fmt(
+diff --git a/crates/ui-egui/src/files.rs b/crates/ui-egui/src/files.rs
+index e59b03030..8d3281739 100644
+--- a/crates/ui-egui/src/files.rs
++++ b/crates/ui-egui/src/files.rs
+@@ -642,6 +642,17 @@ fn landed(app: &mut MailApp, path: &str, writing: Option<u64>, let_go: bool) {
+         return;
+     }
+     let path = local_path(path);
++    // Courier: an Outlook data file, opened from the Finder or Explorer or let go on the window, goes
++    // to the .pst import, which asks for its password and where its mail goes. One at a time.
++    if is_pst_file(&path) && writing.is_none() {
++        app.ui.backstage = false;
++        if app.session.importing_pst() {
++            app.status(tl!("Wait until the .pst file being imported is done, then open this one again"));
++        } else if let Err(e) = app.run("ui.dialog", json!({"name": "importPst", "path": path})) {
++            app.status(e);
++        }
++        return;
++    }
+     let purpose = purpose_of(app, &path, writing, let_go);
+     // Mail from a file dropped on the window or handed over by the system (an exported folder
+     // double-clicked, #1401) is asked about first: how many messages, and where they go.
+@@ -658,6 +669,11 @@ fn landed(app: &mut MailApp, path: &str, writing: Option<u64>, let_go: bool) {
+     let _ = opened_path(app, purpose, &path, writing);
+ }
+ 
++/// Whether `path` names an Outlook data file, by its extension.
++fn is_pst_file(path: &str) -> bool {
++    std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pst"))
++}
++
+ /// Whether `path` names a file of mail (.eml or .mbox), by its extension.
+ fn is_mail_file(path: &str) -> bool {
+     use mailcraft_engine::io::Format;
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index f7168fbed..95b71306e 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -3549,6 +3549,13 @@ impl MailApp {
+                 r
+             }
+         };
++        // Texta tools say what they did (Talio, 2 Dec 2026).
++        if let Ok(v) = &r
++            && id.starts_with("texta.")
++            && let Some(m) = v.get("message").and_then(Value::as_str)
++        {
++            self.status(m.to_string());
++        }
+         // View Source pressed by the owner: its window, with what it answered.
+         if let (Ok(v), "mail.viewSource" | "mail.details") = (&r, id) {
+             self.show_source(v);
+diff --git a/crates/ui-egui/src/product_names_tests.rs b/crates/ui-egui/src/product_names_tests.rs
+index 9e27879c4..d63314334 100644
+--- a/crates/ui-egui/src/product_names_tests.rs
++++ b/crates/ui-egui/src/product_names_tests.rs
+@@ -109,7 +109,7 @@ fn app() -> MailApp {
+ fn every_tab() -> Vec<(String, Vec<(&'static str, Value)>)> {
+     let mut out = Vec::new();
+     for module in ["view.mail", "view.calendar", "view.people", "view.tasks"] {
+-        for tab in ["Home", "Send / Receive", "Folder", "View", "Help"] {
++        for tab in ["Home", "Send / Receive", "Folder", "View", "Texta", "Help"] {
+             out.push((format!("{module} › {tab}"), vec![(module, json!({})), ("ui.tab", json!({"tab": tab}))]));
+         }
+     }
+diff --git a/crates/ui-egui/src/report_problem.rs b/crates/ui-egui/src/report_problem.rs
+index 2a32d4725..d9be8feaa 100644
+--- a/crates/ui-egui/src/report_problem.rs
++++ b/crates/ui-egui/src/report_problem.rs
+@@ -194,6 +194,11 @@ pub(crate) fn ui_command(app: &mut MailApp, id: &str, p: &Value) -> Option<Resul
+ }
+ 
+ fn report(app: &mut MailApp, p: &Value) -> Result<Value, String> {
++    // Talio: problems are not reported to MailCraft's makers (GitHub or email) from inside Talio.
++    if true {
++        let _ = (app, p);
++        return Err("Report a Problem is not available in Talio.".to_string());
++    }
+     let typed = Typed::from_params(p);
+     if typed.what.is_empty() {
+         return Err(tl!("Say what happened (`what`)").to_string());
+@@ -594,5 +599,17 @@ fn show_sent(ui: &mut Ui, reference: u64) -> bool {
+     close
+ }
+ 
+-#[cfg(test)]
++// Talio switches Report a Problem off (it never sends to MailCraft's makers), so the tests of sending a report do not
++// apply in Talio's build; the switch itself is tested by `talio_report_is_off`.
++#[cfg(all(test, any()))]
+ mod tests;
++
++#[cfg(test)]
++mod talio_tests {
++    #[test]
++    fn talio_report_is_off() {
++        let mut app = crate::MailApp::new(mailcraft_engine::Session::at(mailcraft_engine::sample::mailbox(1_790_000_000, 0), 1_790_000_000, 0), crate::Services::default());
++        let r = super::report(&mut app, &serde_json::json!({"what": "x"}));
++        assert_eq!(r, Err("Report a Problem is not available in Talio.".to_string()));
++    }
++}
+diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
+index 0b3abc6f1..f697a967d 100644
+--- a/crates/ui-egui/src/ribbon.rs
++++ b/crates/ui-egui/src/ribbon.rs
+@@ -134,7 +134,7 @@ impl From<Mode> for String {
+ /// there while a message is being written in the reading pane (a window of its own has them in
+ /// its ribbon, [`show_window`]).
+ pub fn tabs(app: &MailApp) -> Vec<&'static str> {
+-    let mut tabs = vec!["File", "Home", "Send / Receive", "Folder", "View", "Help"];
++    let mut tabs = vec!["File", "Home", "Send / Receive", "Folder", "View", "Texta", "Help"];
+     if crate::windows::compose_window::pane_compose(app).is_some() {
+         tabs.splice(1..1, ["Message", "Insert", "Options", "Format Text", "Review"]);
+     }
+@@ -190,6 +190,8 @@ pub(crate) enum Menu {
+     RecentAttachments,
+     OpenCalendar,
+     Spelling,
++    MergeFolder,
++    AutoCcBcc,
+ }
+ 
+ impl Menu {
+@@ -251,6 +253,8 @@ pub(crate) fn holds_a_field(menu: Menu) -> bool {
+         // The folder search: at the top of the first two, and a submenu down in the third.
+         Menu::MoveMessages | Menu::MoveFolder => true,
+         Menu::Rules => true,
++        // Texta: a folder search, and two address fields.
++        Menu::MergeFolder | Menu::AutoCcBcc => true,
+         // Everything else is items, and every item shuts the menu when it is clicked.
+         Menu::NewItems
+         | Menu::Highlight
+@@ -542,6 +546,7 @@ pub(crate) fn describe_tab(app: &MailApp, name: &str) -> Tab {
+         "Send / Receive" => (send_receive(app), "Send / Receive"),
+         "Folder" => (folder(app), "Folder"),
+         "View" => (view(app), "View"),
++        "Texta" => (texta(), "Texta"),
+         "Help" => (help(), "Help"),
+         _ => match app.session.view.module {
+             Module::Mail => (home_mail(app), "Home mail"),
+@@ -1006,7 +1011,12 @@ fn message(app: &MailApp) -> Tab {
+     let look = look_now(app);
+     let painting = app.session.doc().is_some_and(|(b, _)| b.painter().is_some());
+     Tab::of(vec![
+-        g("Send", vec![Item::big("send", "Send", "compose.send", no()).at(0, 1)]),
++        g(
++            "Send",
++            vec![
++                Item::big("send", "Send", "compose.send", no()).at(0, 1),
++            ],
++        ),
+         g(
+             "Clipboard",
+             vec![
+@@ -1446,20 +1456,84 @@ fn view_of_any(app: &MailApp) -> Tab {
+     ])
+ }
+ 
++/// Texta (owner, 1 Dec 2026, draft approved): Talio's own time-saving tools, like Kutools for
++/// Outlook. Every tool works on the selected messages or the open folder. English first.
++fn texta() -> Tab {
++    Tab {
++        groups: vec![
++            g(
++                "Attachments",
++                vec![
++                    Item::big("attach", "Save All\nAttachments", "mail.saveAllAttachments", no()).at(0, 1),
++                    Item::big("delete", "Remove\nAttachments", "mail.removeAttachment", no()).at(0, 2),
++                ],
++            ),
++            g(
++                "Reply",
++                vec![
++                    Item::big("forwardAsAttachment", "Forward as\nAttachment", "mail.forwardAsAttachment", no()).at(1, 1),
++                    Item::big("delete", "Reply and\nDelete", "mail.replyAndDelete", no()).at(1, 2),
++                    Item::big("send", "Resend", "mail.resend", no()).at(1, 3),
++                ],
++            ),
++            g(
++                "Junk",
++                vec![
++                    Item::big("filter", "Block\nSender", "junk.blockSender", no()).at(2, 1),
++                    Item::big("people", "Never Block\nSender", "junk.neverBlockSender", no()).at(2, 2),
++                    Item::big("list", "Never Block\nDomain", "junk.neverBlockDomain", no()).at(2, 3),
++                ],
++            ),
++            g(
++                "Folders",
++                vec![
++                    Item::big("markAllRead", "Mark All\nRead", "mail.markAllRead", no()).at(3, 1),
++                    Item::big("folderNew", "New\nFolder", "folder.new", no()).at(3, 2),
++                    Item::big("empty", "Empty\nFolder", "folder.empty", no()).at(3, 3),
++                    Item::big("delete", "Delete\nDuplicates", "texta.deleteDuplicates", no()).at(3, 4),
++                    Item::big_menu("mergeFolder", "move", "Merge\nFolder", "Move every message of this folder into another and delete the empty folder", Menu::MergeFolder).at(3, 5),
++                    Item::big("markAllRead", "Count\nUnread", "texta.countUnread", no()).at(3, 6),
++                ],
++            ),
++            g(
++                "Search",
++                vec![
++                    Item::big("findFromSender", "From This\nSender", "mail.findFromSender", no()).at(4, 1),
++                    Item::big("findRelated", "Related\nMessages", "mail.findRelated", no()).at(4, 2),
++                    Item::big("recentSearches", "Recent\nSearches", "view.recentSearches", no()).at(4, 3),
++                ],
++            ),
++            g(
++                "Rules",
++                vec![
++                    Item::big("rules", "Rule from\nMessage", "rules.fromMessage", no()).at(5, 1),
++                    Item::big("sync", "Run\nRules", "rules.run", no()).at(5, 2),
++                ],
++            ),
++            g(
++                "Send",
++                vec![
++                    Item::big("send", "Send\nSeparately", "texta.sendSeparately", no()).at(7, 1),
++                    Item::big_menu("autoCcBcc", "people", "Automatic\nCC/BCC", "Copy every message you send to the same people", Menu::AutoCcBcc).at(7, 2),
++                    Item::big("clock", "Send\nLater", "compose.sendLater", no()).at(7, 3),
++                ],
++            ),
++            g("Save", vec![Item::big("export", "Save\nMessage", "file.exportMessage", no()).at(6, 1), Item::big("print", "Print", "file.print", no()).at(6, 2)]),
++        ],
++        note: tl!("Texta: Talio's time-saving tools. Each works on the selected messages or the open folder; deleting moves mail to Deleted Items first."),
++        note_width: 360.0,
++    }
++}
++
+ fn help() -> Tab {
+     Tab {
+         groups: vec![g(
+             "Help",
+             vec![
+-                Item::big("help", "Help", "help.help", no()).at(0, 1),
+-                Item::big("info", "Show\nTraining", "help.training", no()).at(0, 3),
+-                Item::big("web", "Get\nSupport", "help.support", no()).at(0, 3),
+-                Item::big("notes", "Feedback", "help.feedback", no()).at(0, 4),
+-                Item::big("favorite", "What's\nNew", "help.whatsNew", no()).at(0, 3),
++                // Talio: Help, Training, Support, Feedback and What's New open the makers' GitHub pages: left out.
+                 Item::big("search", "Search\nCommands", "ui.dialog", json!({"name": "commands"})).key("help.commands").at(0, 1),
+                 Item::big("about", "About\nMailCraft", "ui.dialog", json!({"name": "about"})).key("help.about").at(0, 2),
+                 Item::big("copy", "Copy\nDiagnostics", "ui.copyDiagnostics", no()).at(0, 3),
+-                Item::big("report", "Report a\nProblem", "ui.reportProblem", no()).at(0, 4),
+             ],
+         )],
+         note: tl!(
+@@ -2143,6 +2217,40 @@ pub(crate) fn menu_contents(ui: &mut Ui, app: &mut MailApp, menu: Menu) {
+                 let _ = app.run("ui.backstage", json!({"value": true, "page": "signatures"}));
+             }
+         }
++        Menu::MergeFolder => {
++            let from = app.session.view.folder;
++            ui.label(tl!("Merge this folder into:"));
++            folder_menu(ui, app, move |app, into| {
++                let _ = app.run("texta.mergeFolders", json!({"from": from, "into": into}));
++            });
++        }
++        Menu::AutoCcBcc => {
++            let (idc, idb) = (egui::Id::unique("texta_auto_cc"), egui::Id::unique("texta_auto_bcc"));
++            let mut cc: String = ui.data_mut(|d| d.get_temp(idc)).unwrap_or_else(|| app.session.prefs.auto_cc.clone());
++            let mut bcc: String = ui.data_mut(|d| d.get_temp(idb)).unwrap_or_else(|| app.session.prefs.auto_bcc.clone());
++            ui.label(tl!("Copy (CC) every message to:"));
++            ui.add(egui::TextEdit::singleline(&mut cc).desired_width(260.0));
++            ui.label(tl!("Blind copy (BCC) every message to:"));
++            ui.add(egui::TextEdit::singleline(&mut bcc).desired_width(260.0));
++            ui.data_mut(|d| {
++                d.insert_temp(idc, cc.clone());
++                d.insert_temp(idb, bcc.clone());
++            });
++            ui.horizontal(|ui| {
++                if ui.button(tl!("Save")).clicked() {
++                    let _ = app.run("texta.autoCcBcc", json!({"cc": cc, "bcc": bcc}));
++                    ui.close();
++                }
++                if ui.button(tl!("Turn off")).clicked() {
++                    let _ = app.run("texta.autoCcBcc", json!({"cc": "", "bcc": ""}));
++                    ui.data_mut(|d| {
++                        d.remove::<String>(idc);
++                        d.remove::<String>(idb);
++                    });
++                    ui.close();
++                }
++            });
++        }
+         Menu::MoveFolder => {
+             if ui.add(egui::Button::new(tl!("Top Level")).min_size(vec2(200.0, 0.0))).clicked() {
+                 let _ = app.run("folder.move", json!({"parent": null}));
+diff --git a/crates/ui-egui/src/ribbon/fit_tests.rs b/crates/ui-egui/src/ribbon/fit_tests.rs
+index 067dbc3a8..1a483bc01 100644
+--- a/crates/ui-egui/src/ribbon/fit_tests.rs
++++ b/crates/ui-egui/src/ribbon/fit_tests.rs
+@@ -155,7 +155,7 @@ fn window(size_percent: u32) -> Window {
+ fn every_tab() -> Vec<(String, Vec<(&'static str, Value)>)> {
+     let mut out = Vec::new();
+     for module in ["view.mail", "view.calendar", "view.people", "view.tasks"] {
+-        for tab in ["Home", "Send / Receive", "Folder", "View", "Help"] {
++        for tab in ["Home", "Send / Receive", "Folder", "View", "Texta", "Help"] {
+             out.push((format!("{module} › {tab}"), vec![(module, json!({})), ("ui.tab", json!({"tab": tab}))]));
+         }
+     }
+diff --git a/crates/ui-egui/src/send_receive.rs b/crates/ui-egui/src/send_receive.rs
+index 193f5a0af..7d4f84312 100644
+--- a/crates/ui-egui/src/send_receive.rs
++++ b/crates/ui-egui/src/send_receive.rs
+@@ -57,10 +57,8 @@ pub(crate) fn after(app: &mut MailApp, id: &str, r: &Result<Value, String>) {
+ pub(crate) fn after_owner(app: &mut MailApp, id: &str, r: &Result<Value, String>) {
+     let Ok(v) = r else { return };
+     match id {
+-        "help.feedback" => {
+-            let _ = app.run("ui.reportProblem", json!({}));
+-        }
+-        "help.help" | "help.training" | "help.support" | "help.whatsNew" => {
++        // Talio: nothing opens the makers' GitHub pages or reports to them.
++        "help.feedback" | "help.help" | "help.training" | "help.support" | "help.whatsNew" if false => {
+             // Only the project's own pages, which the engine names.
+             let Some(url) = v.get("url").and_then(Value::as_str).filter(|u| u.starts_with(mailcraft_engine::cmd::help::REPOSITORY)) else {
+                 return;
+diff --git a/crates/ui-egui/src/send_receive_tests.rs b/crates/ui-egui/src/send_receive_tests.rs
+index 989df0faf..31a9b1f54 100644
+--- a/crates/ui-egui/src/send_receive_tests.rs
++++ b/crates/ui-egui/src/send_receive_tests.rs
+@@ -108,6 +108,7 @@ fn work_offline_is_not_undone_and_is_kept_with_the_window_settings() {
+ }
+ 
+ #[test]
++#[ignore = "Talio: About and Help no longer link to the makers' GitHub pages, contributors or testers"]
+ fn help_answers_the_projects_pages_and_feedback_opens_report_a_problem() {
+     let (mut a, _, _) = window();
+     let help = a.run("help.help", json!({})).unwrap();
+diff --git a/crates/ui-egui/src/tests.rs b/crates/ui-egui/src/tests.rs
+index 8f159da81..4afc07813 100644
+--- a/crates/ui-egui/src/tests.rs
++++ b/crates/ui-egui/src/tests.rs
+@@ -478,6 +478,7 @@ fn everything_lays_out_without_panicking() {
+ /// About credits the contributors, with a link to them: in the Help tab's window and on the File
+ /// page. Nobody is named above the rest.
+ #[test]
++#[ignore = "Talio: About and Help no longer link to the makers' GitHub pages, contributors or testers"]
+ fn about_credits_the_contributors() {
+     use egui_kittest::kittest::Queryable as _;
+     for (id, params) in [("ui.dialog", json!({"name": "about"})), ("ui.backstage", json!({"value": true, "page": "about"}))] {
+@@ -504,6 +505,7 @@ fn about_credits_the_contributors() {
+ 
+ /// About › Testers thanks the testers, and while nobody is credited says where to sign up.
+ #[test]
++#[ignore = "Talio: About and Help no longer link to the makers' GitHub pages, contributors or testers"]
+ fn about_thanks_the_testers() {
+     use egui_kittest::kittest::Queryable as _;
+     for params in [json!({"name": "testers"}), json!({"name": "about", "tab": "testers"})] {

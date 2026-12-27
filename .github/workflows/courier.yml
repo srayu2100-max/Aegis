@@ -1,0 +1,91 @@
+# Makes Courier (courier/), the email app, for Mac and Windows.
+#   - Publish a release named courier-v<the version in courier/courier.json>: the files are made, tried on a Mac and on
+#     Windows, and then put on that release.
+#   - A pull request that changes courier/ makes and tries them too; they are under the run's Artifacts.
+name: Build Courier
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths: ["courier/**", ".github/workflows/courier.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: courier-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+env:
+  # "Sign in with Microsoft / Google" need Talio's own registrations (courier/README.md). Without them Courier signs in with an app password.
+  MAILCRAFT_MS_CLIENT_ID: ${{ vars.COURIER_MS_CLIENT_ID }}
+  MAILCRAFT_GOOGLE_CLIENT_ID: ${{ vars.COURIER_GOOGLE_CLIENT_ID }}
+jobs:
+  engine:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'courier-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - if: github.event_name == 'release'
+        run: test "$TAG" = "courier-v$(python3 -c 'import json; print(json.load(open("courier/courier.json"))["version"])')" || { echo "::error::The release must be named courier-v and the version in courier/courier.json"; exit 1; }
+        env: { TAG: "${{ github.event.release.tag_name }}" }
+      - run: pip install --break-system-packages -q pillow && bash courier/engine.sh engine && tar czf engine.tgz --exclude=.git engine
+      - uses: actions/upload-artifact@v4
+        with: { name: engine, path: engine.tgz, retention-days: 2, compression-level: 0 }
+  mac:
+    needs: engine
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: engine }
+      - run: tar xzf engine.tgz && bash courier/mac.sh engine
+        env: { MAILCRAFT_GOOGLE_CLIENT_SECRET: "${{ secrets.COURIER_GOOGLE_CLIENT_SECRET }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: courier-mac, path: "dist-courier/*", if-no-files-found: error, retention-days: 7, compression-level: 0 }
+      - run: bash courier/test-mac.sh dist-courier engine
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots-mac, path: "shots/*.png", if-no-files-found: ignore, retention-days: 7 }
+  windows-program:
+    needs: engine
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: engine }
+      - shell: bash
+        run: tar xzf engine.tgz && cd engine && MAILCRAFT_REQUIRE_WINRES=1 cargo build --release --locked -p mailcraft && cp target/release/mailcraft.exe ../Courier.exe
+        env: { MAILCRAFT_GOOGLE_CLIENT_SECRET: "${{ secrets.COURIER_GOOGLE_CLIENT_SECRET }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: courier-exe, path: Courier.exe, if-no-files-found: error, retention-days: 2 }
+  windows-installer:
+    needs: windows-program
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "{engine,courier-exe}", merge-multiple: true }
+      - run: sudo apt-get update -q && sudo apt-get install -qy nsis && tar xzf engine.tgz && bash courier/windows.sh Courier.exe engine && cp engine/fuzz/seeds/pst/unicode-permute.pst dist-courier/test.pst
+      - uses: actions/upload-artifact@v4
+        with: { name: courier-windows, path: "dist-courier/*", if-no-files-found: error, retention-days: 7, compression-level: 0 }
+  windows:
+    needs: windows-installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: courier-windows, path: files }
+      - shell: pwsh
+        run: ./courier/test-windows.ps1 files files/test.pst
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots-windows, path: "shots/*.png", if-no-files-found: ignore, retention-days: 7 }
+  attach:
+    if: github.event_name == 'release'
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "courier-{mac,windows}", path: files, merge-multiple: true }
+      - run: gh release upload "$TAG" files/*.zip files/*-Setup.exe --clobber --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.event.release.tag_name }}" }
