@@ -21,11 +21,77 @@ index dfbfd4344..6bea46470 100644
          updates_turned_off_by_organisation: updater::turned_off_by_organisation(),
          // The system's language, for an interface language left on Automatic.
          system_locale: system_locale::system_locale(),
+diff --git a/crates/engine/src/agent.rs b/crates/engine/src/agent.rs
+index 56dd2e030..3af8d0bc7 100644
+--- a/crates/engine/src/agent.rs
++++ b/crates/engine/src/agent.rs
+@@ -710,6 +710,29 @@ const SETTINGS: &[&str] = &[
+ ];
+ 
+ const NEVER: &[&str] = &[
++    // Talio's own tools (Texta, and the everyday tools): the owner's alone.
++    "insert.emoji",
++    "insert.table",
++    "insert.quickParts",
++    "savedText.save",
++    "savedText.delete",
++    "people.newGroup",
++    "people.editGroup",
++    "tasks.recurrence",
++    "quickSteps.new",
++    "quickSteps.manage",
++    "quickSteps.delete",
++    "quickSteps.run",
++    "folder.newSearchFolder",
++    "view.notes",
++    "notes.new",
++    "notes.edit",
++    "notes.delete",
++    "texta.deleteDuplicates",
++    "texta.countUnread",
++    "texta.mergeFolders",
++    "texta.sendSeparately",
++    "texta.autoCcBcc",
+     // Pictures by plain http, where https didn't bring them: the owner's yes alone.
+     "ui.downloadPicturesUnencrypted",
+     // Every sign-in of the owner's Microsoft account, in every program: the owner's click alone.
 diff --git a/crates/engine/src/cmd/compose.rs b/crates/engine/src/cmd/compose.rs
-index d2ab5d782..9500b4977 100644
+index d2ab5d782..8fe5567c3 100644
 --- a/crates/engine/src/cmd/compose.rs
 +++ b/crates/engine/src/cmd/compose.rs
-@@ -2494,7 +2494,8 @@ fn send(s: &mut Session, params: &Value) -> CmdResult {
+@@ -2039,6 +2039,10 @@ fn check_names(s: &mut Session, v: &Value) -> CmdResult {
+                     return a.full();
+                 }
+                 let typed = a.email.clone();
++                // A contact group's name stands for everyone in it.
++                if let Some(members) = super::everyday::group_named(s, &typed) {
++                    return members;
++                }
+                 let key = text_key(&typed);
+                 if let Some((_, address, given)) = picks.iter().find(|(text, _, _)| *text == key) {
+                     put_in.push(given.clone());
+@@ -2464,6 +2468,20 @@ fn answers_of(s: &Session, c: &Compose) -> Option<Answers> {
+ }
+ 
+ fn send(s: &mut Session, params: &Value) -> CmdResult {
++    let before = s.compose.clone().ok_or_else(|| fail("no message is being written"))?;
++    let grouped = [&before.to, &before.cc, &before.bcc].map(|line| super::everyday::with_groups(s, line));
++    if let Some(c) = s.compose.as_mut() {
++        [c.to, c.cc, c.bcc] = grouped;
++    }
++    let sent = send_checked(s, params);
++    if sent.is_err() {
++        // Not sent: the message stays exactly as it was being written.
++        s.compose = Some(before);
++    }
++    sent
++}
++
++fn send_checked(s: &mut Session, params: &Value) -> CmdResult {
+     use crate::send_warnings::{CONFIRMED, Lines, MOVE_TO_BCC, describe, said};
+     let before = s.compose.clone().ok_or_else(|| fail("no message is being written"))?;
+     // Move to Bcc (#509): the people outside the organisation go from To and Cc to Bcc first.
+@@ -2494,7 +2512,8 @@ fn send(s: &mut Session, params: &Value) -> CmdResult {
  
  /// Send, with the Send time Delay Delivery gave the message (#950), or the wait Undo Send adds.
  pub(super) fn send_now(s: &mut Session) -> CmdResult {
@@ -35,11 +101,790 @@ index d2ab5d782..9500b4977 100644
      // A draft of a Microsoft account goes as the draft its server has (R3.4.2): the same
      // Message-ID, marker and server id, brought up to date and sent there.
      let saved =
+@@ -2822,6 +2841,8 @@ pub struct Suggestion {
+     pub email: String,
+     /// From the contacts, rather than from mail that was exchanged.
+     pub contact: bool,
++    /// For a contact group: its members, as they go on the line.
++    pub members: Option<String>,
+ }
+ 
+ /// What was typed for a person, as [`suggest`] compares a name and an address with it.
+@@ -3006,7 +3027,7 @@ fn rank_suggestions(s: &Session, query: &str, limit: usize, include_own: bool) -
+             (false, _) => 0,
+         };
+         ranked.push(Ranked {
+-            suggestion: Suggestion { name: person.name.clone(), email: person.email.clone(), contact: person.contact },
++            suggestion: Suggestion { name: person.name.clone(), email: person.email.clone(), contact: person.contact, members: None },
+             sends: person.sends,
+             last_sent: if person.sends == 0 { None } else { person.last_sent },
+             tier,
+@@ -3024,8 +3045,27 @@ fn rank_suggestions(s: &Session, query: &str, limit: usize, include_own: bool) -
+             .then_with(|| a.name_key.cmp(&b.name_key))
+             .then_with(|| a.email_key.cmp(&b.email_key))
+     });
+-    ranked.truncate(limit);
+-    ranked.into_iter().map(|r| r.suggestion).collect()
++    // Contact groups by the start of a word of their name, before people.
++    let wanted = query.trim().to_lowercase();
++    let mut out: Vec<Suggestion> = if include_own {
++        s.mailbox
++            .contacts
++            .values()
++            .filter(|c| c.is_group() && !wanted.is_empty())
++            .map(|c| (c.name(), c.recipients()))
++            .filter(|(name, _)| {
++                let name = name.to_lowercase();
++                name.starts_with(&wanted) || name.split_whitespace().any(|w| w.starts_with(&wanted))
++            })
++            .take(3)
++            .map(|(name, members)| Suggestion { name, email: String::new(), contact: true, members })
++            .collect()
++    } else {
++        Vec::new()
++    };
++    out.extend(ranked.into_iter().map(|r| r.suggestion));
++    out.truncate(limit);
++    out
+ }
+ 
+ struct Ranked {
+diff --git a/crates/engine/src/cmd/contacts_move.rs b/crates/engine/src/cmd/contacts_move.rs
+index 314c23003..509d4d6e5 100644
+--- a/crates/engine/src/cmd/contacts_move.rs
++++ b/crates/engine/src/cmd/contacts_move.rs
+@@ -82,6 +82,9 @@ fn sources(s: &Session, v: &Value, to: Id) -> Result<(Vec<Id>, Vec<(Id, String)>
+     let (mut out, mut skipped) = (Vec::new(), Vec::new());
+     for id in named.into_iter().filter(|id| seen.insert(*id)) {
+         let c = s.mailbox.contact(id).ok_or_else(|| failed!("no contact with id {id}", id))?;
++        if c.is_group() && to != 0 {
++            return Err(fail("a contact group is kept on this computer: it can't be moved to an account's folder"));
++        }
+         if let Some(f) = home(&s.mailbox, c.folder).filter(|f| !f.writable) {
+             return Err(failed!("The contacts folder \"{name}\" can only be read: its contacts can't be moved out of it.", name = f.name));
+         }
+diff --git a/crates/engine/src/cmd/everyday.rs b/crates/engine/src/cmd/everyday.rs
+new file mode 100644
+index 000000000..7e52f207e
+--- /dev/null
++++ b/crates/engine/src/cmd/everyday.rs
+@@ -0,0 +1,494 @@
++// SPDX-FileCopyrightText: MailCraft contributors
++// SPDX-License-Identifier: MIT OR Apache-2.0
++//! Courier's everyday tools (Talio, Dec 2026): emoji, new tables, saved text, contact groups,
++//! repeating to-dos, Action Shortcuts, search folders and notes. The windows that collect what they
++//! need are in `crates/ui-egui/src/everyday.rs`.
++
++use mailcraft_model::rich::{CellAlignment, ListKind, PastedTable, Paragraph, Run, TableCell};
++use mailcraft_model::{
++    Address, Contact, FolderKind, Id, MAX_GROUP_MEMBERS, MAX_QUICK_STEPS, MAX_SAVED_TEXTS, Note, QuickAction, QuickStep, RepeatUnit, RichText,
++    SavedText, Task, TaskRepeat,
++};
++use serde_json::{Value, json};
++
++use super::{bad, fail, needs_message};
++use crate::{CmdError, CmdResult, CommandSpec, Module, Session, p};
++
++/// Most rows and columns a new table starts with (it grows with Add Row and Add Column).
++pub const MAX_NEW_ROWS: u64 = 30;
++pub const MAX_NEW_COLUMNS: u64 = 12;
++/// Longest text of a note, and of a saved text, in characters.
++const MAX_TEXT: usize = 100_000;
++/// The colours a note has.
++pub const NOTE_COLORS: [&str; 5] = ["yellow", "blue", "green", "pink", "white"];
++
++/// The emoji offered, by group.
++pub const EMOJI: [(&str, &[&str]); 5] = [
++    (
++        "Faces",
++        &[
++            "😀", "😃", "😄", "😁", "😆", "😅", "😂", "😊", "🙂", "😉", "😍", "😘", "😋", "😎", "😏", "😐", "😕", "😟", "😢", "😭", "😠", "😡", "😱", "😴",
++            "😇", "😮", "😬", "😷",
++        ],
++    ),
++    ("Hands and people", &["👍", "👎", "👏", "🙏", "👋", "👌", "✌", "💪", "👉", "👈", "👆", "👇", "✋", "👀"]),
++    ("Work", &["📧", "📅", "📌", "📎", "📝", "📁", "📊", "📈", "📉", "💼", "💡", "🔍", "🔒", "🔑", "📞", "💻", "⏰", "💰"]),
++    ("Signs", &["✅", "❌", "❗", "❓", "⚠", "⭐", "🔥", "💯", "❤", "💙", "💚", "💛", "🚫", "🆕", "🆗", "🔴", "🔵", "⚡"]),
++    ("Occasions", &["🎉", "🎂", "🎁", "🎈", "🎊", "🏆", "🌹", "🌸", "🌞", "🌙", "🌈", "☕", "🍀", "🚀", "🚗", "🏠", "✈", "🎵"]),
++];
++
++/// The searches New Search Folder offers: a kind, its name and the query.
++pub const SEARCH_FOLDERS: [(&str, &str, &str); 5] = [
++    ("unread", "Unread Mail", "is:unread"),
++    ("flagged", "Flagged Mail", "is:flagged"),
++    ("important", "Important Mail", "importance:high"),
++    ("attachments", "Mail with Attachments", "has:attachment"),
++    ("week", "This Week", "received:\"this week\""),
++];
++
++pub fn specs() -> Vec<CommandSpec> {
++    vec![
++        CommandSpec::new("insert.emoji", "Emoji", "Insert › Symbols", emoji)
++            .pure()
++            .params(r#"{"emoji": string} — one of the emoji the window offers, put in at the caret, over the selection"#)
++            .when_writing(super::format::needs_doc),
++        CommandSpec::new("insert.table", "Table", "Insert › Tables", table)
++            .pure()
++            .params(r#"{"rows": number (1 to 30), "columns": number (1 to 12), "header"?: bool (default true: the first row is a heading)} — an empty table at the caret, over the selection"#)
++            .when_writing(needs_table_doc),
++        CommandSpec::new("insert.quickParts", "Saved Text", "Insert › Text", insert_saved)
++            .pure()
++            .params(r#"{"id": number} — the saved text put in at the caret, over the selection"#)
++            .when_writing(super::format::needs_doc),
++        CommandSpec::new("savedText.save", "Save Selected Text", "Insert › Text", save_text)
++            .params(r#"{"name": string, "html"?: string, "text"?: string, "id"?: number (replace that one)} (default: the text selected in the message being written)"#),
++        CommandSpec::new("savedText.delete", "Delete Saved Text", "Insert › Text", delete_text).params(ID),
++        CommandSpec::new("people.newGroup", "New Contact Group", "Home › New", new_group)
++            .params(r#"{"name": string, "members": string ("Ann <a@x>; b@y")} — kept on this computer; its name on a recipient line stands for everyone in it"#),
++        CommandSpec::new("people.editGroup", "Edit Contact Group", "Contact", edit_group)
++            .params(r#"{"id"?: number (default: the selected one), "name"?: string, "members"?: string}"#)
++            .selection(needs_group),
++        CommandSpec::new("tasks.recurrence", "Recurrence", "Home › Manage Task", recurrence)
++            .params(r#"{"id"?: number, "unit": "day"|"week"|"month"|"year"|null (null: it no longer repeats), "every"?: number (1 to 99)} — marked complete, the next one is made. A to-do with no due date gets today's"#)
++            .selection(needs_task),
++        CommandSpec::new("quickSteps.new", "Create Action Shortcut", "Home › Action Shortcuts", new_step)
++            .params(r#"{"name": string, "actions": [{"do": "markRead"|"flag"|"markComplete"|"archive"|"delete"} | {"do": "categorize", "category": string} | {"do": "move", "folder": number} | {"do": "reply", "text": string} | {"do": "forward", "to": string}], "id"?: number (change that one)}"#),
++        CommandSpec::new("quickSteps.manage", "Manage Action Shortcuts", "Home › Action Shortcuts", list_steps).reads().params("{} → {steps}"),
++        CommandSpec::new("quickSteps.delete", "Delete Action Shortcut", "Home › Action Shortcuts", delete_step).params(ID),
++        CommandSpec::new("quickSteps.run", "Run Action Shortcut", "Home › Action Shortcuts", run_step)
++            .params(r#"{"id": number, "ids"?: [number]} — one step of Undo; a reply or a forward it opens is answered in `then` ({command, params, set}) for the window to open. It never deletes for good and never sends"#)
++            .selection(needs_message),
++        CommandSpec::new("folder.newSearchFolder", "New Search Folder", "Folder › New", new_search_folder)
++            .params(r#"{"kind": "unread"|"flagged"|"important"|"attachments"|"week"} | {"name": string, "query": string} — a folder in Favorites that always shows what the search finds in every mailbox"#),
++        CommandSpec::new("view.notes", "Notes", "Navigation", open_notes).reads().params("{} → {total}"),
++        CommandSpec::new("notes.new", "New Note", "Notes", new_note).params(r#"{"text"?: string, "color"?: "yellow"|"blue"|"green"|"pink"|"white"}"#),
++        CommandSpec::new("notes.edit", "Edit Note", "Notes", edit_note).params(r#"{"id": number, "text"?: string, "color"?: string}"#),
++        CommandSpec::new("notes.delete", "Delete Note", "Notes", delete_note).params(ID),
++    ]
++}
++
++const ID: &str = r#"{"id": number}"#;
++
++fn wanted(v: &Value) -> Result<Id, CmdError> {
++    p::id_strict(v, "id")?.ok_or_else(|| bad("`id` is required"))
++}
++
++fn name_of(v: &Value) -> Result<String, CmdError> {
++    p::str(v, "name").and_then(mailcraft_model::clean_name).ok_or_else(|| bad("a name is needed"))
++}
++
++// ---- writing ----
++
++fn needs_table_doc(s: &Session) -> Option<&'static str> {
++    if s.signature_edit.is_some() { Some("a signature can't hold a table made here") } else { super::format::needs_html(s) }
++}
++
++fn emoji(s: &mut Session, v: &Value) -> CmdResult {
++    let wanted = p::req_str(v, "emoji")?;
++    let found = EMOJI.iter().flat_map(|(_, list)| list.iter()).find(|e| **e == wanted).ok_or_else(|| bad("`emoji` is one of those the window offers"))?;
++    super::format::edit(s, &json!({}), |b| b.type_text(found))?;
++    Ok(super::format::state(s))
++}
++
++fn table(s: &mut Session, v: &Value) -> CmdResult {
++    let size = |key: &str, most: u64| p::u64(v, key).filter(|n| (1..=most).contains(n)).ok_or_else(|| bad(format!("`{key}` is a number from 1 to {most}")));
++    let (rows, columns) = (size("rows", MAX_NEW_ROWS)?, size("columns", MAX_NEW_COLUMNS)?);
++    let header = p::bool(v, "header").unwrap_or(true);
++    let cell = |header: bool| TableCell {
++        lines: vec![Vec::new()],
++        header,
++        colspan: 1,
++        rowspan: 1,
++        background: header.then(|| "#e8eef7".to_string()),
++        alignment: CellAlignment::Left,
++    };
++    let grid = (0..rows).map(|r| (0..columns).map(|_| cell(header && r == 0)).collect()).collect();
++    let table = u16::try_from(columns).ok().and_then(|c| PastedTable::new(c, grid)).ok_or_else(|| fail("that table can't be made"))?;
++    // (An empty line after it, to go on writing in.)
++    let text = RichText::from_paragraphs(vec![Paragraph::new(vec![Run::table(std::sync::Arc::new(table))], ListKind::None), Paragraph::default()]);
++    super::format::edit(s, &json!({}), |b| b.paste(&text))?;
++    Ok(super::format::state(s))
++}
++
++fn insert_saved(s: &mut Session, v: &Value) -> CmdResult {
++    let id = wanted(v)?;
++    let t = s.mailbox.saved_texts.iter().find(|t| t.id == id).cloned().ok_or_else(|| fail("that saved text is gone"))?;
++    s.run("edit.paste", &if t.html.is_empty() { json!({"text": t.text}) } else { json!({"html": t.html, "text": t.text}) })
++}
++
++fn save_text(s: &mut Session, v: &Value) -> CmdResult {
++    let name = name_of(v)?;
++    let (mut html, mut text) = (p::str(v, "html").unwrap_or("").to_string(), p::str(v, "text").unwrap_or("").to_string());
++    if html.is_empty() && text.is_empty() {
++        let copied = s.run("edit.copy", &json!({}))?;
++        html = copied.get("html").and_then(Value::as_str).unwrap_or("").to_string();
++        text = copied.get("text").and_then(Value::as_str).unwrap_or("").to_string();
++    }
++    if text.trim().is_empty() && html.trim().is_empty() {
++        return Err(fail("select the text to save first"));
++    }
++    if text.chars().count() > MAX_TEXT || html.len() > MAX_TEXT * 4 {
++        return Err(fail("that is too much text to save"));
++    }
++    let now = s.now();
++    if let Some(id) = p::id_strict(v, "id")? {
++        let t = s.mailbox.saved_texts.iter_mut().find(|t| t.id == id).ok_or_else(|| fail("that saved text is gone"))?;
++        (t.name, t.html, t.text, t.saved) = (name, html, text, now);
++        return Ok(json!({"id": id}));
++    }
++    if s.mailbox.saved_texts.len() >= MAX_SAVED_TEXTS {
++        return Err(fail("there are already 200 saved texts: delete one first"));
++    }
++    let id = s.mailbox.alloc_id();
++    s.mailbox.saved_texts.push(SavedText { id, name, html, text, saved: now });
++    s.mailbox.saved_texts.sort_by_key(|t| t.name.to_lowercase());
++    Ok(json!({"id": id}))
++}
++
++fn delete_text(s: &mut Session, v: &Value) -> CmdResult {
++    let id = wanted(v)?;
++    let before = s.mailbox.saved_texts.len();
++    s.mailbox.saved_texts.retain(|t| t.id != id);
++    if s.mailbox.saved_texts.len() == before { Err(fail("that saved text is gone")) } else { Ok(json!({"deleted": id})) }
++}
++
++// ---- contact groups ----
++
++fn needs_group(s: &Session) -> Option<&'static str> {
++    let group = s.sel.contact.and_then(|id| s.mailbox.contact(id)).is_some_and(Contact::is_group);
++    if group { None } else { Some("select a contact group first") }
++}
++
++/// The people a group's `members` name, each once.
++fn members_of(text: &str) -> Result<Vec<Address>, CmdError> {
++    let mut out: Vec<Address> = Vec::new();
++    for a in Address::parse_list(&text.replace(['\r', '\n'], ";")) {
++        if !a.is_valid() {
++            return Err(failed!("\"{address}\" isn't an e-mail address", address = if a.email.is_empty() { a.name } else { a.email }));
++        }
++        if !out.iter().any(|x| x.same_mailbox(&a)) {
++            out.push(a);
++        }
++    }
++    match out.len() {
++        0 => Err(bad("add at least one person to the group")),
++        n if n > MAX_GROUP_MEMBERS => Err(bad("a group holds at most 500 people")),
++        _ => Ok(out),
++    }
++}
++
++fn no_other_group(s: &Session, name: &str, but: Id) -> Result<(), CmdError> {
++    let taken = s.mailbox.contacts.values().any(|c| c.id != but && c.is_group() && c.name().eq_ignore_ascii_case(name));
++    if taken { Err(failed!("there is already a contact group called \"{name}\"", name)) } else { Ok(()) }
++}
++
++fn new_group(s: &mut Session, v: &Value) -> CmdResult {
++    let name = name_of(v)?;
++    no_other_group(s, &name, 0)?;
++    let members = members_of(p::req_str(v, "members")?)?;
++    let count = members.len();
++    let id = s.mailbox.add_contact(Contact { display_name: name, members, ..Default::default() });
++    s.sel.contact = Some(id);
++    s.view.module = Module::People;
++    super::people::reveal(s, id);
++    Ok(json!({"id": id, "members": count}))
++}
++
++fn edit_group(s: &mut Session, v: &Value) -> CmdResult {
++    let id = p::id_strict(v, "id")?.or(s.sel.contact).ok_or_else(|| fail("select a contact group first"))?;
++    let mut c = s.mailbox.contact(id).filter(|c| c.is_group()).cloned().ok_or_else(|| fail("select a contact group first"))?;
++    if v.get("name").is_some() {
++        c.display_name = name_of(v)?;
++        no_other_group(s, &c.display_name, id)?;
++    }
++    if let Some(m) = p::str(v, "members") {
++        c.members = members_of(m)?;
++    }
++    let count = c.members.len();
++    *s.mailbox.contact_mut(id)? = c;
++    Ok(json!({"id": id, "members": count}))
++}
++
++/// The members of the contact group called `name`, as a recipient line has them.
++pub(crate) fn group_named(s: &Session, name: &str) -> Option<String> {
++    let name = name.trim();
++    if name.is_empty() {
++        return None;
++    }
++    s.mailbox.contacts.values().find(|c| c.is_group() && c.name().trim().eq_ignore_ascii_case(name)).and_then(|c| c.recipients())
++}
++
++/// A recipient line with each contact group's name on it replaced by its members, nobody twice.
++/// A line with no group on it is left exactly as it was typed.
++pub(crate) fn with_groups(s: &Session, line: &str) -> String {
++    let typed = Address::parse_list(line);
++    if !typed.iter().any(|a| !a.is_valid() && group_named(s, &a.email).is_some()) {
++        return line.to_string();
++    }
++    let mut out: Vec<Address> = Vec::new();
++    for a in typed {
++        let people = match group_named(s, &a.email).filter(|_| !a.is_valid()) {
++            Some(members) => Address::parse_list(&members),
++            None => vec![a],
++        };
++        for person in people {
++            if !out.iter().any(|x| x.is_valid() && x.same_mailbox(&person)) {
++                out.push(person);
++            }
++        }
++    }
++    out.iter().map(|a| if a.is_valid() { a.full() } else { a.quoted() }).collect::<Vec<_>>().join("; ")
++}
++
++// ---- repeating to-dos ----
++
++fn needs_task(s: &Session) -> Option<&'static str> {
++    if s.sel.task.is_none() { Some("select a task first") } else { None }
++}
++
++fn recurrence(s: &mut Session, v: &Value) -> CmdResult {
++    let id = p::id_strict(v, "id")?.or(s.sel.task).ok_or_else(|| fail("select a task first"))?;
++    let unit = match v.get("unit") {
++        Some(Value::Null) => None,
++        Some(Value::String(u)) => {
++            Some(crate::session::parse_enum::<RepeatUnit>(u).ok_or_else(|| bad("`unit` is day, week, month or year, or null"))?)
++        }
++        _ => return Err(bad("`unit` is day, week, month or year, or null")),
++    };
++    let every = match v.get("every") {
++        None => 1,
++        Some(_) => p::u64(v, "every").filter(|n| (1..=99).contains(n)).and_then(|n| u16::try_from(n).ok()).ok_or_else(|| bad("`every` is a number from 1 to 99"))?,
++    };
++    let today = s.today();
++    let t = s.mailbox.task_mut(id)?;
++    if unit.is_some() && t.is_complete() {
++        return Err(fail("this task is complete: mark it incomplete first"));
++    }
++    t.repeat = unit.map(|unit| {
++        let due = *t.due.get_or_insert(today);
++        TaskRepeat { every, unit, day: due.day }
++    });
++    Ok(json!({"id": id, "repeat": t.repeat, "due": t.due.map(mailcraft_time::Date::iso)}))
++}
++
++/// The to-do that follows `done`, just marked complete: `None` when it doesn't repeat. The one
++/// that is done stops repeating, so that it makes no second one.
++pub(super) fn next_of(done: &mut Task, today: mailcraft_time::Date) -> Option<Task> {
++    let repeat = done.repeat.take()?;
++    let due = done.due.unwrap_or(today);
++    let next = repeat.next(due, today);
++    let days = due.days_until(next);
++    let mut t = Task {
++        title: done.title.clone(),
++        notes: done.notes.clone(),
++        start: done.start.map(|d| d.add_days(days)),
++        due: Some(next),
++        importance: done.importance,
++        categories: done.categories.clone(),
++        reminder: done.reminder.map(|r| r.saturating_add(days.saturating_mul(86_400))),
++        repeat: Some(repeat),
++        local_only: done.kept_here,
++        kept_here: done.kept_here,
++        ..Default::default()
++    };
++    // (In the same account, yet to be made there.)
++    t.origin.account = done.origin.account;
++    Some(t)
++}
++
++// ---- Action Shortcuts ----
++
++fn list_steps(s: &mut Session, _: &Value) -> CmdResult {
++    Ok(json!({"steps": s.mailbox.quick_steps}))
++}
++
++fn new_step(s: &mut Session, v: &Value) -> CmdResult {
++    let name = name_of(v)?;
++    let actions: Vec<QuickAction> =
++        v.get("actions").cloned().and_then(|a| serde_json::from_value(a).ok()).ok_or_else(|| bad("`actions` is a list of what to do"))?;
++    if actions.is_empty() || actions.len() > 12 {
++        return Err(bad("choose 1 to 12 actions"));
++    }
++    for a in &actions {
++        match a {
++            QuickAction::Move { folder } if s.mailbox.folder(*folder).is_none() => return Err(fail("choose the folder to move to")),
++            QuickAction::Categorize { category } if category.trim().is_empty() => return Err(fail("choose a category")),
++            QuickAction::Forward { to } => {
++                let to = Address::parse_list(&with_groups(s, to));
++                if to.is_empty() || to.iter().any(|a| !a.is_valid()) {
++                    return Err(fail("say who to forward to, as e-mail addresses"));
++                }
++            }
++            QuickAction::Reply { text } if text.chars().count() > MAX_TEXT => return Err(fail("that reply is too long")),
++            _ => {}
++        }
++    }
++    let leaves = |a: &&QuickAction| matches!(a, QuickAction::Move { .. } | QuickAction::Archive | QuickAction::Delete);
++    if actions.iter().filter(leaves).count() > 1 {
++        return Err(bad("a message goes to one place: choose Move, Archive or Delete, not two of them"));
++    }
++    let writes = |a: &&QuickAction| matches!(a, QuickAction::Reply { .. } | QuickAction::Forward { .. });
++    if actions.iter().filter(writes).count() > 1 {
++        return Err(bad("choose Reply or Forward, not both"));
++    }
++    if let Some(id) = p::id_strict(v, "id")? {
++        let step = s.mailbox.quick_steps.iter_mut().find(|q| q.id == id).ok_or_else(|| fail("that Action Shortcut is gone"))?;
++        (step.name, step.actions) = (name, actions);
++        return Ok(json!({"id": id}));
++    }
++    if s.mailbox.quick_steps.len() >= MAX_QUICK_STEPS {
++        return Err(fail("there are already 50 Action Shortcuts: delete one first"));
++    }
++    let id = s.mailbox.alloc_id();
++    s.mailbox.quick_steps.push(QuickStep { id, name, actions });
++    Ok(json!({"id": id}))
++}
++
++fn delete_step(s: &mut Session, v: &Value) -> CmdResult {
++    let id = wanted(v)?;
++    let before = s.mailbox.quick_steps.len();
++    s.mailbox.quick_steps.retain(|q| q.id != id);
++    if s.mailbox.quick_steps.len() == before { Err(fail("that Action Shortcut is gone")) } else { Ok(json!({"deleted": id})) }
++}
++
++fn run_step(s: &mut Session, v: &Value) -> CmdResult {
++    let id = wanted(v)?;
++    let step = s.mailbox.quick_steps.iter().find(|q| q.id == id).cloned().ok_or_else(|| fail("that Action Shortcut is gone"))?;
++    let ids = super::targets_whole(s, &v.get("ids").map_or_else(|| json!({}), |ids| json!({"ids": ids})))?;
++    if ids.is_empty() {
++        return Err(fail("select a message first"));
++    }
++    let mut then = Vec::new();
++    // What takes the message away goes last, whatever the order it was chosen in.
++    let leaves = |a: &QuickAction| matches!(a, QuickAction::Move { .. } | QuickAction::Archive | QuickAction::Delete);
++    let (last, first): (Vec<_>, Vec<_>) = step.actions.iter().partition(|a| leaves(a));
++    for action in first.into_iter().chain(last) {
++        let on = json!({"ids": ids});
++        match action {
++            QuickAction::MarkRead => s.run("mail.markRead", &on)?,
++            QuickAction::Flag => s.run("mail.flag", &on)?,
++            QuickAction::MarkComplete => s.run("mail.complete", &on)?,
++            QuickAction::Categorize { category } => s.run("mail.categorize", &json!({"ids": ids, "category": category, "value": true}))?,
++            QuickAction::Archive => s.run("mail.archive", &on)?,
++            QuickAction::Move { folder } => {
++                let to = s.mailbox.folder(*folder).map(|f| f.account).ok_or_else(|| fail("the folder this Action Shortcut moves mail to is gone"))?;
++                // (Across accounts mail goes up to another server: that is for the owner to do by hand.)
++                if ids.iter().filter_map(|id| s.mailbox.message(*id)).any(|m| m.account != to) {
++                    return Err(fail("this Action Shortcut moves mail to a folder of another account"));
++                }
++                let moving: Vec<Id> = ids.iter().copied().filter(|id| s.mailbox.message(*id).is_some_and(|m| m.folder != *folder)).collect();
++                if moving.is_empty() { Value::Null } else { s.run("mail.move", &json!({"folder": folder, "ids": moving}))? }
++            }
++            QuickAction::Delete => {
++                // Never for good: what is in Deleted Items already stays there.
++                let going: Vec<Id> = ids
++                    .iter()
++                    .copied()
++                    .filter(|id| {
++                        s.mailbox.message(*id).is_some_and(|m| {
++                            s.mailbox.folder_of_kind(m.account, FolderKind::Deleted).is_some_and(|bin| !s.mailbox.subtree(bin).contains(&m.folder))
++                        })
++                    })
++                    .collect();
++                if going.is_empty() { Value::Null } else { s.run("mail.delete", &json!({"ids": going}))? }
++            }
++            QuickAction::Reply { text } => {
++                let first = ids.first().copied().unwrap_or_default();
++                then.push(json!({"command": "mail.reply", "params": {"id": first}, "text": text}));
++                Value::Null
++            }
++            QuickAction::Forward { to } => {
++                then.push(json!({"command": "mail.forward", "params": {"ids": ids}, "to": with_groups(s, to)}));
++                Value::Null
++            }
++        };
++    }
++    Ok(json!({"name": step.name, "messages": ids.len(), "then": then}))
++}
++
++// ---- search folders ----
++
++fn new_search_folder(s: &mut Session, v: &Value) -> CmdResult {
++    let (name, query) = match p::str(v, "kind") {
++        Some(kind) => {
++            let (_, name, query) =
++                SEARCH_FOLDERS.iter().find(|(k, _, _)| *k == kind).ok_or_else(|| bad("`kind` is unread, flagged, important, attachments or week"))?;
++            (p::str(v, "name").and_then(mailcraft_model::clean_name).unwrap_or_else(|| name.to_string()), query.to_string())
++        }
++        None => (name_of(v)?, p::req_str(v, "query")?.trim().to_string()),
++    };
++    if s.mailbox.search_favorites.iter().any(|f| f.query == query && f.scope == "everywhere") {
++        return Err(fail("that search folder is there already, in Favorites"));
++    }
++    let out = s.run("search.favorite", &json!({"name": name, "query": query, "scope": "everywhere"}))?;
++    // It belongs to no folder: it looks in every mailbox, wherever it is opened from.
++    if let Some(f) = s.mailbox.search_favorites.first_mut().filter(|f| f.query == query) {
++        f.folder = 0;
++    }
++    Ok(out)
++}
++
++// ---- notes ----
++
++fn note_text(v: &Value) -> Result<Option<String>, CmdError> {
++    let Some(text) = p::str(v, "text") else { return Ok(None) };
++    if text.chars().count() > MAX_TEXT { Err(fail("that is too much text for one note")) } else { Ok(Some(text.replace("\r\n", "\n").replace('\r', "\n"))) }
++}
++
++fn note_color(v: &Value) -> Result<Option<String>, CmdError> {
++    let Some(color) = p::str(v, "color") else { return Ok(None) };
++    if NOTE_COLORS.contains(&color) { Ok(Some(color.to_string())) } else { Err(bad("`color` is yellow, blue, green, pink or white")) }
++}
++
++fn open_notes(s: &mut Session, _: &Value) -> CmdResult {
++    Ok(json!({"total": s.mailbox.notes.len()}))
++}
++
++fn new_note(s: &mut Session, v: &Value) -> CmdResult {
++    let now = s.now();
++    let id = s.mailbox.add_note(Note {
++        text: note_text(v)?.unwrap_or_default(),
++        color: note_color(v)?.unwrap_or_else(|| "yellow".into()),
++        created: now,
++        modified: now,
++        ..Default::default()
++    });
++    Ok(json!({"id": id}))
++}
++
++fn edit_note(s: &mut Session, v: &Value) -> CmdResult {
++    let (id, text, color, now) = (wanted(v)?, note_text(v)?, note_color(v)?, s.now());
++    let n = s.mailbox.notes.get_mut(&id).map(std::sync::Arc::make_mut).ok_or_else(|| fail("that note is gone"))?;
++    if let Some(text) = text.filter(|t| *t != n.text) {
++        (n.text, n.modified) = (text, now);
++    }
++    if let Some(color) = color {
++        n.color = color;
++    }
++    Ok(json!({"id": id}))
++}
++
++fn delete_note(s: &mut Session, v: &Value) -> CmdResult {
++    let id = wanted(v)?;
++    s.mailbox.notes.remove(&id).map(|_| json!({"deleted": id})).ok_or_else(|| fail("that note is gone"))
++}
+diff --git a/crates/engine/src/cmd/everyday_tests.rs b/crates/engine/src/cmd/everyday_tests.rs
+new file mode 100644
+index 000000000..fb993ad53
+--- /dev/null
++++ b/crates/engine/src/cmd/everyday_tests.rs
+@@ -0,0 +1,176 @@
++// SPDX-FileCopyrightText: MailCraft contributors
++// SPDX-License-Identifier: MIT OR Apache-2.0
++//! Emoji, tables, saved text, contact groups, repeating to-dos, Action Shortcuts, search folders, notes.
++
++use mailcraft_model::FolderKind;
++use serde_json::{Value, json};
++
++use crate::{Session, sample};
++
++const NOW: i64 = 1_790_000_000;
++
++fn session() -> Session {
++    Session::at(sample::mailbox(NOW, 0), NOW, 0)
++}
++
++fn run(s: &mut Session, id: &str, v: Value) -> Value {
++    s.run(id, &v).unwrap_or_else(|e| panic!("{id}: {e}"))
++}
++
++fn inbox_two(s: &Session) -> Vec<u64> {
++    let account = s.mailbox.accounts[0].id;
++    let inbox = s.mailbox.folder_of_kind(account, FolderKind::Inbox).unwrap();
++    s.mailbox.messages_in(inbox).filter(|m| m.account == account).map(|m| m.id).take(2).collect()
++}
++
++#[test]
++fn emoji_and_a_table_go_in_the_message_and_out_with_it() {
++    let mut s = session();
++    assert!(s.run("insert.table", &json!({"rows": 2, "columns": 2})).is_err(), "nothing is being written");
++    run(&mut s, "mail.new", json!({}));
++    run(&mut s, "insert.emoji", json!({"emoji": "🎉"}));
++    assert!(s.run("insert.emoji", &json!({"emoji": "\u{202e}"})).is_err());
++    run(&mut s, "insert.table", json!({"rows": 3, "columns": 2}));
++    let body = s.compose.as_ref().unwrap().body.text().clone();
++    assert!(body.text().contains('🎉'));
++    let html = mailcraft_mime_model::rich::to_html(&body);
++    assert_eq!(html.matches("<tr").count(), 3, "{html}");
++    assert_eq!(html.matches("<th").count() + html.matches("<td").count(), 6, "{html}");
++    for bad in [json!({}), json!({"rows": 0, "columns": 1}), json!({"rows": 31, "columns": 1}), json!({"rows": 1, "columns": -1})] {
++        assert!(s.run("insert.table", &bad).is_err(), "{bad}");
++    }
++    run(&mut s, "compose.undo", json!({}));
++    assert!(!mailcraft_mime_model::rich::to_html(s.compose.as_ref().unwrap().body.text()).contains("<table"));
++}
++
++#[test]
++fn saved_text_keeps_its_look_and_goes_in_another_message() {
++    let mut s = session();
++    run(&mut s, "mail.new", json!({}));
++    assert!(s.run("savedText.save", &json!({"name": "Thanks"})).is_err(), "nothing is selected");
++    run(&mut s, "compose.type", json!({"text": "Thank you"}));
++    run(&mut s, "compose.select", json!({"from": 0, "to": 9}));
++    run(&mut s, "format.bold", json!({}));
++    let id = run(&mut s, "savedText.save", json!({"name": "Thanks"}))["id"].clone();
++    run(&mut s, "mail.new", json!({"discard": true}));
++    run(&mut s, "insert.quickParts", json!({"id": id}));
++    let html = mailcraft_mime_model::rich::to_html(s.compose.as_ref().unwrap().body.text());
++    assert!(html.contains("Thank you") && (html.contains("<b>") || html.contains("<strong>") || html.contains("bold")), "{html}");
++    run(&mut s, "savedText.delete", json!({"id": id}));
++    assert!(s.run("insert.quickParts", &json!({"id": id})).is_err());
++}
++
++#[test]
++fn a_group_stands_for_its_people() {
++    let mut s = session();
++    assert!(s.run("people.newGroup", &json!({"name": "Team", "members": "nobody"})).is_err());
++    let r = run(&mut s, "people.newGroup", json!({"name": "Team, north", "members": "Ann <ann@example.org>\nbob@example.org; ANN@example.org"}));
++    assert_eq!(r["members"], 2);
++    assert!(s.run("people.newGroup", &json!({"name": "team, North", "members": "c@example.org"})).is_err(), "one of that name is there");
++    run(&mut s, "people.email", json!({"id": r["id"]}));
++    assert_eq!(s.compose.as_ref().unwrap().to, "Ann <ann@example.org>; bob@example.org");
++    run(&mut s, "people.editGroup", json!({"id": r["id"], "name": "Team"}));
++    // Typed by name, checked or sent as it is.
++    run(&mut s, "mail.new", json!({}));
++    run(&mut s, "compose.set", json!({"to": "bob@example.org; team", "subject": "Hello"}));
++    run(&mut s, "compose.checkNames", json!({}));
++    let to = s.compose.as_ref().unwrap().to.clone();
++    assert!(to.contains("ann@example.org") && !to.to_lowercase().contains("team"), "{to}");
++    run(&mut s, "compose.set", json!({"to": "Team", "subject": "Hello"}));
++    run(&mut s, "compose.send", json!({"confirmed": true}));
++    let sent = s.mailbox.messages.values().find(|m| m.subject == "Hello").unwrap();
++    assert_eq!(sent.to.iter().map(|a| a.email.as_str()).collect::<Vec<_>>(), ["ann@example.org", "bob@example.org"]);
++    let found = super::compose::suggest(&s, "tea", 6);
++    assert!(found.iter().any(|x| x.name == "Team" && x.members.is_some()));
++    // It isn't sent to a server's contacts folder, and it survives the file.
++    let text = serde_json::to_string(&s.mailbox).unwrap();
++    let back: mailcraft_model::Mailbox = serde_json::from_str(&text).unwrap();
++    assert!(back.contacts.values().any(|c| c.members.len() == 2));
++}
++
++#[test]
++fn a_repeating_task_makes_the_next_one_once_and_undo_takes_it_back() {
++    let mut s = session();
++    let today = s.today();
++    let id = run(&mut s, "tasks.new", json!({"title": "Pay rent", "due": today.iso(), "reminder": format!("{}T09:00", today.iso())}))["id"].clone();
++    let before = s.mailbox.tasks.len();
++    assert!(s.run("tasks.recurrence", &json!({"id": id, "unit": "hour"})).is_err());
++    run(&mut s, "tasks.recurrence", json!({"id": id, "unit": "week", "every": 2}));
++    let r = run(&mut s, "tasks.complete", json!({"id": id, "value": true}));
++    let next = s.mailbox.task(r["next"].as_u64().unwrap()).unwrap().clone();
++    assert_eq!((next.title.as_str(), next.due, next.is_complete()), ("Pay rent", Some(today.add_days(14)), false));
++    let first = s.mailbox.task(id.as_u64().unwrap()).unwrap().clone();
++    assert_eq!(next.reminder.unwrap() - first.reminder.unwrap(), 14 * 86_400);
++    // Again on the one that is done: no second one.
++    run(&mut s, "tasks.complete", json!({"id": id, "value": true}));
++    run(&mut s, "tasks.complete", json!({"id": id, "value": false}));
++    run(&mut s, "tasks.complete", json!({"id": id, "value": true}));
++    assert_eq!(s.mailbox.tasks.len(), before + 1);
++    // (Marking a done one done again changed nothing, so it is no step.)
++    for _ in 0..3 {
++        run(&mut s, "edit.undo", json!({}));
++    }
++    assert_eq!(s.mailbox.tasks.len(), before);
++    assert!(s.mailbox.task(id.as_u64().unwrap()).unwrap().repeat.is_some());
++}
++
++#[test]
++fn a_quick_step_is_one_undo_and_never_deletes_for_good() {
++    let mut s = session();
++    let ids = inbox_two(&s);
++    let step = run(&mut s, "quickSteps.new", json!({"name": "Done", "actions": [{"do": "delete"}, {"do": "markRead"}, {"do": "flag"}, {"do": "forward", "to": "boss@example.org"}]}))["id"].clone();
++    let count = s.mailbox.messages.len();
++    let from = s.mailbox.message(ids[0]).unwrap().folder;
++    let r = run(&mut s, "quickSteps.run", json!({"id": step, "ids": ids}));
++    assert_eq!(r["then"][0]["command"], "mail.forward");
++    for id in &ids {
++        let m = s.mailbox.message(*id).unwrap();
++        assert!(m.read && m.folder != from);
++        assert_eq!(s.mailbox.folder(m.folder).unwrap().kind, FolderKind::Deleted);
++    }
++    // Run on them again, in Deleted Items: they stay.
++    run(&mut s, "quickSteps.run", json!({"id": step, "ids": ids}));
++    assert_eq!(s.mailbox.messages.len(), count);
++    run(&mut s, "edit.undo", json!({}));
++    run(&mut s, "edit.undo", json!({}));
++    assert_eq!(s.mailbox.message(ids[0]).unwrap().folder, from);
++    for bad in [
++        json!({"name": "x", "actions": []}),
++        json!({"name": "", "actions": [{"do": "flag"}]}),
++        json!({"name": "x", "actions": [{"do": "send"}]}),
++        json!({"name": "x", "actions": [{"do": "archive"}, {"do": "delete"}]}),
++        json!({"name": "x", "actions": [{"do": "move", "folder": 999_999}]}),
++        json!({"name": "x", "actions": [{"do": "forward", "to": "boss"}]}),
++    ] {
++        assert!(s.run("quickSteps.new", &bad).is_err(), "{bad}");
++    }
++}
++
++#[test]
++fn search_folders_go_to_favorites_once_and_find_their_mail() {
++    let mut s = session();
++    for (kind, _, query) in super::everyday::SEARCH_FOLDERS {
++        run(&mut s, "folder.newSearchFolder", json!({"kind": kind}));
++        assert!(s.run("folder.newSearchFolder", &json!({"kind": kind})).is_err(), "{kind} is there already");
++        let f = s.mailbox.search_favorites.iter().find(|f| f.query == query).unwrap().clone();
++        assert_eq!((f.scope.as_str(), f.folder), ("everywhere", 0));
++    }
++    run(&mut s, "view.search", json!({"query": "is:unread", "scope": "everywhere"}));
++    let rows = run(&mut s, "mail.list", json!({"limit": 50}));
++    assert!(rows["messages"].as_array().is_some_and(|m| !m.is_empty()), "{rows}");
++}
++
++#[test]
++fn notes_are_made_changed_and_deleted() {
++    let mut s = session();
++    let had = s.mailbox.notes.len();
++    let id = run(&mut s, "notes.new", json!({"text": "Milk\nEggs"}))["id"].clone();
++    run(&mut s, "notes.edit", json!({"id": id, "text": "Milk", "color": "blue"}));
++    let n = run(&mut s, "notes.get", json!({"id": id}));
++    assert_eq!((n["body"].as_str(), n["color"].as_str()), (Some("Milk"), Some("blue")));
++    assert!(s.run("notes.edit", &json!({"id": id, "color": "black"})).is_err());
++    run(&mut s, "notes.delete", json!({"id": id}));
++    assert_eq!(s.mailbox.notes.len(), had);
++    run(&mut s, "edit.undo", json!({}));
++    assert_eq!(s.mailbox.notes.len(), had + 1);
++}
+diff --git a/crates/engine/src/cmd/file.rs b/crates/engine/src/cmd/file.rs
+index 99e37e447..1ef4fe143 100644
+--- a/crates/engine/src/cmd/file.rs
++++ b/crates/engine/src/cmd/file.rs
+@@ -632,7 +632,19 @@ fn export_contacts(s: &mut Session, v: &Value) -> CmdResult {
+         // Every contact, whichever the People list shows.
+         None => crate::cmd::people::sorted_of(s, "", mailcraft_model::AccountChoice::All),
+     };
+-    let contacts: Vec<&mailcraft_model::Contact> = ids.iter().filter_map(|id| s.mailbox.contact(*id)).collect();
++    // (A card has no place for a contact group's members: they go in its notes.)
++    let listed: Vec<mailcraft_model::Contact> = ids
++        .iter()
++        .filter_map(|id| s.mailbox.contact(*id).cloned())
++        .map(|mut c| {
++            if c.is_group() && !c.notes.contains("Members:\n") {
++                let members = c.members.iter().map(mailcraft_model::Address::full).collect::<Vec<_>>().join("\n");
++                c.notes = format!("{}\n\nMembers:\n{members}", c.notes.trim_end()).trim_start().to_string();
++            }
++            c
++        })
++        .collect();
++    let contacts: Vec<&mailcraft_model::Contact> = listed.iter().collect();
+     if contacts.is_empty() {
+         return Err(fail("there are no contacts to export"));
+     }
 diff --git a/crates/engine/src/cmd/mod.rs b/crates/engine/src/cmd/mod.rs
-index 4221d01d2..6fe6db560 100644
+index 4221d01d2..c6dfbf01f 100644
 --- a/crates/engine/src/cmd/mod.rs
 +++ b/crates/engine/src/cmd/mod.rs
-@@ -176,6 +176,7 @@ mod keys_tests;
+@@ -87,6 +87,9 @@ pub mod edit;
+ pub mod encrypting;
+ #[cfg(test)]
+ mod encrypting_tests;
++pub mod everyday;
++#[cfg(test)]
++mod everyday_tests;
+ pub mod ews_directory;
+ mod ews_down;
+ pub mod ews_mail;
+@@ -176,6 +179,7 @@ mod keys_tests;
  #[cfg(test)]
  mod leave_compose_tests;
  pub mod mail;
@@ -47,14 +892,82 @@ index 4221d01d2..6fe6db560 100644
  #[cfg(test)]
  mod message_summary_tests;
  #[cfg(test)]
-@@ -319,6 +320,7 @@ pub fn registry() -> Registry {
+@@ -319,6 +323,8 @@ pub fn registry() -> Registry {
      v.extend(help::specs());
      v.extend(edit::specs());
      v.extend(mail::specs());
 +    v.extend(texta::specs());
++    v.extend(everyday::specs());
      v.extend(snooze::specs());
      v.extend(followup::specs());
      v.extend(gmail_move::specs());
+diff --git a/crates/engine/src/cmd/people.rs b/crates/engine/src/cmd/people.rs
+index 348a53ccd..7f087a9c4 100644
+--- a/crates/engine/src/cmd/people.rs
++++ b/crates/engine/src/cmd/people.rs
+@@ -488,7 +488,7 @@ fn contact_json(mailbox: &Mailbox, c: &Contact) -> Value {
+         "id": c.id, "name": c.name(), "fileAs": c.file_as(), "first": c.first, "middle": c.middle, "last": c.last, "displayName": c.display_name,
+         "nickname": c.nickname, "company": c.company, "title": c.title, "department": c.department,
+         "emails": c.emails, "phones": c.phones, "addresses": c.addresses, "websites": c.websites,
+-        "birthday": c.birthday.map(Date::iso), "notes": c.notes, "categories": c.categories, "favorite": c.favorite,
++        "members": c.members, "birthday": c.birthday.map(Date::iso), "notes": c.notes, "categories": c.categories, "favorite": c.favorite,
+         "importedFrom": c.imported_from, "byAgent": c.by_agent, "account": c.origin.account, "keptAt": kept_at(mailbox, &c.origin),
+         "folder": c.folder, "notSent": contacts_remote::not_sent(mailbox, c.id),
+         "readOnly": contacts_remote::home(mailbox, c.folder).is_some_and(|f| !f.writable),
+@@ -572,9 +572,9 @@ fn categorize(s: &mut Session, v: &Value) -> CmdResult {
+ 
+ fn email(s: &mut Session, v: &Value) -> CmdResult {
+     let id = target(s, v)?;
+-    let to = s.mailbox.contact(id).and_then(Contact::address).ok_or_else(|| fail("this contact has no e-mail address"))?;
++    let to = s.mailbox.contact(id).and_then(Contact::recipients).ok_or_else(|| fail("this contact has no e-mail address"))?;
+     // (Beside a message being written, which stays open, saved first: #286.)
+-    s.run("mail.new", &json!({"to": to.full()}))
++    s.run("mail.new", &json!({"to": to}))
+ }
+ 
+ fn from_message(s: &mut Session, v: &Value) -> CmdResult {
+@@ -618,7 +618,7 @@ fn meeting(s: &mut Session, v: &Value) -> CmdResult {
+ /// attendees. (An agent's question reads them too, so that it says what the meeting will be.)
+ pub(crate) fn meeting_params(s: &Session, v: &Value) -> Result<Value, CmdError> {
+     let id = named(s, v)?;
+-    let to = s.mailbox.contact(id).and_then(Contact::address).ok_or_else(|| fail("this contact has no e-mail address"))?;
++    let to = s.mailbox.contact(id).and_then(Contact::recipients).ok_or_else(|| fail("this contact has no e-mail address"))?;
+     let mut fields = match v {
+         Value::Object(m) => m.clone(),
+         Value::Null => serde_json::Map::new(),
+@@ -630,13 +630,14 @@ pub(crate) fn meeting_params(s: &Session, v: &Value) -> Result<Value, CmdError>
+         Some(Value::String(t)) => t.clone(),
+         Some(_) => return Err(bad("`attendees` is text: \"a@x; b@y\"")),
+     };
+-    let listed = Address::parse_list(&more).iter().any(|a| a.same_mailbox(&to));
+-    let attendees = if listed {
++    let there = Address::parse_list(&more);
++    let adding: Vec<String> = Address::parse_list(&to).iter().filter(|a| !there.iter().any(|x| x.same_mailbox(a))).map(Address::full).collect();
++    let attendees = if adding.is_empty() {
+         more
+     } else if more.trim().is_empty() {
+-        to.full()
++        adding.join("; ")
+     } else {
+-        format!("{}; {more}", to.full())
++        format!("{}; {more}", adding.join("; "))
+     };
+     fields.insert("attendees".into(), json!(attendees));
+     Ok(Value::Object(fields))
+diff --git a/crates/engine/src/cmd/people_merge.rs b/crates/engine/src/cmd/people_merge.rs
+index b4b6d4a70..81c1c9aed 100644
+--- a/crates/engine/src/cmd/people_merge.rs
++++ b/crates/engine/src/cmd/people_merge.rs
+@@ -127,6 +127,9 @@ impl Group {
+ 
+ /// Why `c` can't be merged, when an account's server keeps it.
+ pub fn locked(mailbox: &Mailbox, c: &Contact) -> Option<mailcraft_i18n::Text> {
++    if c.is_group() {
++        return Some(said!("It is a contact group: edit it to change who is in it."));
++    }
+     let account = super::remote::keeper(mailbox, &c.origin)?;
+     let who = super::remote::who(account);
+     Some(said!("It is kept by the server of {who}, and changes made here are not sent back yet, so it can't be merged here.", who))
 diff --git a/crates/engine/src/cmd/snooze.rs b/crates/engine/src/cmd/snooze.rs
 index 048ebd454..da70206fd 100644
 --- a/crates/engine/src/cmd/snooze.rs
@@ -68,6 +981,47 @@ index 048ebd454..da70206fd 100644
      let now = s.now();
      let wrong = || bad("`until` is a time: seconds since 1970 (UTC), or a date and time like 2026-10-11T09:00");
      let at = match v.get("until") {
+diff --git a/crates/engine/src/cmd/tasks.rs b/crates/engine/src/cmd/tasks.rs
+index 9f251d048..fb3fd3612 100644
+--- a/crates/engine/src/cmd/tasks.rs
++++ b/crates/engine/src/cmd/tasks.rs
+@@ -240,19 +240,25 @@ fn delete(s: &mut Session, v: &Value) -> CmdResult {
+ 
+ fn complete(s: &mut Session, v: &Value) -> CmdResult {
+     let id = target(s, v)?;
+-    let now = s.now();
++    let (now, today) = (s.now(), s.today());
+     let t = s.mailbox.task_mut(id)?;
+     t.local_only = t.kept_here;
+     let done = p::bool(v, "value").unwrap_or(!t.is_complete());
+     t.completed = if done { Some(t.completed.unwrap_or(now)) } else { None };
+     let message = t.message;
++    let next = if done { super::everyday::next_of(t, today) } else { None };
+     // A to-do made from a flagged message keeps that flag in step.
+     if let Some(m) = message
+         && let Ok(m) = s.mailbox.message_mut(m)
+     {
+         m.flag = if done { mailcraft_model::FlagStatus::Complete } else { mailcraft_model::FlagStatus::Flagged };
+     }
+-    Ok(json!({"id": id, "complete": done}))
++    let mut out = json!({"id": id, "complete": done});
++    // One that repeats is followed by the next.
++    if let Some(next) = next {
++        out["next"] = json!(s.mailbox.add_task(next));
++    }
++    Ok(out)
+ }
+ 
+ fn select(s: &mut Session, v: &Value) -> CmdResult {
+@@ -270,7 +276,7 @@ fn task_json(s: &Session, t: &Task) -> Value {
+         "id": t.id, "title": t.title, "notes": t.notes, "due": t.due.map(Date::iso), "start": t.start.map(Date::iso),
+         "complete": t.is_complete(), "completed": t.completed.map(mailcraft_time::format_iso_utc), "overdue": t.is_overdue(s.today()),
+         "dueLabel": t.due_label(s.today()), "importance": t.importance, "categories": t.categories, "message": t.message,
+-        "reminder": t.reminder.map(|r| s.local(r).iso()), "account": t.origin.account, "keptAt": kept_at(&s.mailbox, &t.origin),
++        "repeat": t.repeat, "reminder": t.reminder.map(|r| s.local(r).iso()), "account": t.origin.account, "keptAt": kept_at(&s.mailbox, &t.origin),
+     })
+ }
+ 
 diff --git a/crates/engine/src/cmd/texta.rs b/crates/engine/src/cmd/texta.rs
 new file mode 100644
 index 000000000..2e09988a7
@@ -275,6 +1229,64 @@ index 000000000..2e09988a7
 +        assert_eq!(r["cc"], "hr@x.la");
 +    }
 +}
+diff --git a/crates/engine/src/import_pst/contact.rs b/crates/engine/src/import_pst/contact.rs
+index cf30cac59..74d6ee454 100644
+--- a/crates/engine/src/import_pst/contact.rs
++++ b/crates/engine/src/import_pst/contact.rs
+@@ -19,7 +19,7 @@
+ use std::collections::{HashMap, HashSet};
+ use std::io::{Read, Seek};
+ 
+-use mailcraft_model::{Contact, Labeled, PostalAddress};
++use mailcraft_model::{Address, Contact, Labeled, PostalAddress};
+ use mailcraft_pst::{Error as PstError, NamedMap, PropName, PropValue, Properties, Pst};
+ use mailcraft_time::Date;
+ 
+@@ -386,8 +386,9 @@ pub fn build<R: Read + Seek>(pst: &mut Pst<R>, m: &mailcraft_pst::Message, named
+             c.display_name = r.lid(LIST_NAME).unwrap_or_default();
+         }
+         let left = room().saturating_sub(cost(&c.notes)).saturating_sub(8);
+-        let (text, count) = members_text(pst, m, ids, left, &mut notes)?;
++        let (text, count, people) = members_text(pst, m, ids, left, &mut notes)?;
+         members = Some(count);
++        c.members = people;
+         if !text.is_empty() {
+             c.notes = if c.notes.trim().is_empty() { text } else { format!("{}\n\n{text}", c.notes.trim_end()) };
+         }
+@@ -409,7 +410,7 @@ fn members_text<R: Read + Seek>(
+     ids: &ContactIds,
+     room: usize,
+     notes: &mut Vec<String>,
+-) -> Result<(String, usize), PstError> {
++) -> Result<(String, usize, Vec<Address>), PstError> {
+     let stream_id = ids.id(LIST_STREAM).filter(|id| m.properties.get(*id).is_some());
+     let stream = match stream_id {
+         Some(id) => Some(value(pst, m, id, MAX_MEMBER_BYTES, "list's stream of members", notes)?),
+@@ -478,6 +479,7 @@ fn members_text<R: Read + Seek>(
+         found.extend(entries.iter().map(|e| one_off_member(e)));
+     }
+     let mut lines: Vec<String> = Vec::new();
++    let mut people: Vec<Address> = Vec::new();
+     let mut seen: HashSet<String> = HashSet::new();
+     // (The line that says members may be missing takes its room first.)
+     let room = if missing { room.saturating_sub(cost(MISSING)) } else { room };
+@@ -498,6 +500,7 @@ fn members_text<R: Read + Seek>(
+             continue;
+         }
+         used += take;
++        people.extend(Address::parse_list(&line).into_iter().filter(Address::is_valid).take(mailcraft_model::MAX_GROUP_MEMBERS.saturating_sub(people.len())));
+         lines.push(line);
+     }
+     if unreadable > 0 {
+@@ -514,7 +517,7 @@ fn members_text<R: Read + Seek>(
+     } else {
+         String::new()
+     };
+-    Ok((text, count))
++    Ok((text, count, people))
+ }
+ 
+ /// What a list's notes end with when the stream of its members couldn't be read, or only in part.
 diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
 index dabef6a28..4b32d9adf 100644
 --- a/crates/engine/src/session.rs
@@ -300,6 +1312,324 @@ index dabef6a28..4b32d9adf 100644
          }
      }
  }
+diff --git a/crates/i18n/po/messages.pot b/crates/i18n/po/messages.pot
+index d4609ad82..52594497d 100644
+--- a/crates/i18n/po/messages.pot
++++ b/crates/i18n/po/messages.pot
+@@ -28581,3 +28581,30 @@ msgstr ""
+ msgid "−Lines"
+ msgstr ""
+ 
++#: crates/ui-egui/src/ribbon.rs
++msgid "New Contact\nGroup"
++msgstr ""
++
++#: crates/ui-egui/src/ribbon.rs
++msgid "New Search\nFolder"
++msgstr ""
++
++#: crates/ui-egui/src/ribbon.rs
++msgid "Action\nShortcuts"
++msgstr ""
++
++#: crates/ui-egui/src/ribbon.rs
++msgid "Action Shortcuts"
++msgstr ""
++
++#: crates/ui-egui/src/ribbon.rs
++msgid "Repeat"
++msgstr ""
++
++#: crates/ui-egui/src/ribbon.rs
++msgid "Saved\nText"
++msgstr ""
++
++#: crates/ui-egui/src/ribbon.rs
++msgid "Several actions with one click"
++msgstr ""
+diff --git a/crates/model/src/contact.rs b/crates/model/src/contact.rs
+index 405442076..9b7ddede5 100644
+--- a/crates/model/src/contact.rs
++++ b/crates/model/src/contact.rs
+@@ -230,6 +230,10 @@ pub struct Contact {
+     /// computer.
+     #[serde(skip_serializing_if = "is_no_folder")]
+     pub folder: Id,
++    /// Set for a contact group: the people in it. A group has no address of its own and is always
++    /// kept on this computer.
++    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sync::lenient_list")]
++    pub members: Vec<Address>,
+     /// Made here by Move to contacts folder (#1144) from the contact that had this id in a
+     /// server's folder: that one's deletion there waits until the server has made this one, and
+     /// comes back if the server won't. 0 for none. This computer's only: never sent or shown.
+@@ -273,6 +277,19 @@ impl Contact {
+         self.emails.iter().map(|e| e.value.as_str()).find(|e| !e.trim().is_empty())
+     }
+ 
++    /// Whether it is a contact group.
++    pub fn is_group(&self) -> bool {
++        !self.members.is_empty()
++    }
++
++    /// Who mail to it goes to, as a recipient line has them: a group's members, else its address.
++    pub fn recipients(&self) -> Option<String> {
++        if self.is_group() {
++            return Some(self.members.iter().map(Address::full).collect::<Vec<_>>().join("; "));
++        }
++        self.address().map(|a| a.full())
++    }
++
+     /// The contact as a recipient, when it has an address.
+     pub fn address(&self) -> Option<Address> {
+         self.primary_email().map(|e| Address::new(self.name(), e))
+diff --git a/crates/model/src/everyday.rs b/crates/model/src/everyday.rs
+new file mode 100644
+index 000000000..dcf12fd57
+--- /dev/null
++++ b/crates/model/src/everyday.rs
+@@ -0,0 +1,123 @@
++// SPDX-FileCopyrightText: MailCraft contributors
++// SPDX-License-Identifier: MIT OR Apache-2.0
++//! Courier's everyday tools (Talio, Dec 2026): Action Shortcuts, saved text, and how a to-do repeats.
++//! All are kept in the mailbox file, on this computer; no server is told of them.
++
++use mailcraft_time::{Date, Timestamp};
++use serde::{Deserialize, Serialize};
++
++use crate::Id;
++
++/// Most Action Shortcuts, saved texts and members of a contact group kept.
++pub const MAX_QUICK_STEPS: usize = 50;
++pub const MAX_SAVED_TEXTS: usize = 200;
++pub const MAX_GROUP_MEMBERS: usize = 500;
++
++/// How often a to-do comes back.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub enum RepeatUnit {
++    Day,
++    #[default]
++    Week,
++    Month,
++    Year,
++}
++
++/// A to-do that repeats: once it is marked complete, the next one is made.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(default, rename_all = "camelCase")]
++pub struct TaskRepeat {
++    /// Every how many days, weeks, months or years (1 to 99).
++    pub every: u16,
++    pub unit: RepeatUnit,
++    /// The day of the month it was first due, so that one of the 31st is on the 31st again after
++    /// a shorter month.
++    pub day: u8,
++}
++
++impl Default for TaskRepeat {
++    fn default() -> Self {
++        TaskRepeat { every: 1, unit: RepeatUnit::Week, day: 0 }
++    }
++}
++
++impl TaskRepeat {
++    /// The first due day of the series after `due` that isn't before `today`.
++    pub fn next(&self, due: Date, today: Date) -> Date {
++        let every = i64::from(self.every.clamp(1, 99));
++        match self.unit {
++            RepeatUnit::Day | RepeatUnit::Week => {
++                let step = if self.unit == RepeatUnit::Day { every } else { every * 7 };
++                let late = due.days_until(today).max(1);
++                due.add_days(step * ((late + step - 1) / step))
++            }
++            RepeatUnit::Month | RepeatUnit::Year => {
++                let months = if self.unit == RepeatUnit::Month { every } else { every * 12 };
++                let mut n = 1i64;
++                loop {
++                    let at = due.start_of_month().add_months(i32::try_from(months * n).unwrap_or(i32::MAX));
++                    let last = at.start_of_month().days_until(at.end_of_month());
++                    let day = i64::from(if self.day == 0 { due.day } else { self.day }).clamp(1, 31) - 1;
++                    let next = at.add_days(day.min(last));
++                    // (Bounded: a date thousands of steps back is brought no further.)
++                    if next >= today || n >= 12_000 {
++                        return next;
++                    }
++                    n += 1;
++                }
++            }
++        }
++    }
++}
++
++/// Text kept under a name, to put in messages: as HTML, with its plain text beside it.
++#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(default, rename_all = "camelCase")]
++pub struct SavedText {
++    pub id: Id,
++    pub name: String,
++    pub html: String,
++    pub text: String,
++    pub saved: Timestamp,
++}
++
++/// One thing an Action Shortcut does to the selected messages.
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(tag = "do", rename_all = "camelCase")]
++pub enum QuickAction {
++    MarkRead,
++    Flag,
++    MarkComplete,
++    Categorize {
++        category: String,
++    },
++    Move {
++        folder: Id,
++    },
++    Archive,
++    /// To Deleted Items; never for good.
++    Delete,
++    /// Opens a reply with this text in it; the owner sends it.
++    Reply {
++        text: String,
++    },
++    /// Opens a forward to these people; the owner sends it.
++    Forward {
++        to: String,
++    },
++}
++
++/// Several actions under one name.
++#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(default, rename_all = "camelCase")]
++pub struct QuickStep {
++    pub id: Id,
++    pub name: String,
++    #[serde(deserialize_with = "crate::sync::lenient_list")]
++    pub actions: Vec<QuickAction>,
++}
++
++#[cfg(test)]
++#[path = "everyday_tests.rs"]
++mod everyday_tests;
+diff --git a/crates/model/src/everyday_tests.rs b/crates/model/src/everyday_tests.rs
+new file mode 100644
+index 000000000..9c1b872ca
+--- /dev/null
++++ b/crates/model/src/everyday_tests.rs
+@@ -0,0 +1,43 @@
++// SPDX-FileCopyrightText: MailCraft contributors
++// SPDX-License-Identifier: MIT OR Apache-2.0
++//! When a repeating to-do is next due.
++
++use mailcraft_time::Date;
++
++use super::{RepeatUnit, TaskRepeat};
++
++fn d(y: i32, m: u8, day: u8) -> Date {
++    Date::new(y, m, day).unwrap()
++}
++
++#[test]
++fn days_and_weeks_keep_the_series_and_skip_what_is_past() {
++    let r = TaskRepeat { every: 1, unit: RepeatUnit::Week, day: 0 };
++    assert_eq!(r.next(d(2026, 12, 28), d(2026, 12, 28)), d(2027, 1, 4));
++    // Done early: still the next one after it.
++    assert_eq!(r.next(d(2026, 12, 28), d(2026, 12, 20)), d(2027, 1, 4));
++    // Three weeks late: the same weekday, not one already past.
++    assert_eq!(r.next(d(2026, 12, 7), d(2026, 12, 28)), d(2026, 12, 28));
++    let r = TaskRepeat { every: 3, unit: RepeatUnit::Day, day: 0 };
++    assert_eq!(r.next(d(2026, 12, 1), d(2026, 12, 5)), d(2026, 12, 7));
++}
++
++#[test]
++fn a_month_end_comes_back_after_a_short_month() {
++    let r = TaskRepeat { every: 1, unit: RepeatUnit::Month, day: 31 };
++    let feb = r.next(d(2027, 1, 31), d(2027, 1, 31));
++    assert_eq!(feb, d(2027, 2, 28));
++    assert_eq!(r.next(feb, feb), d(2027, 3, 31));
++    let y = TaskRepeat { every: 1, unit: RepeatUnit::Year, day: 29 };
++    assert_eq!(y.next(d(2028, 2, 29), d(2028, 2, 29)), d(2029, 2, 28));
++}
++
++#[test]
++fn hostile_numbers_end() {
++    for unit in [RepeatUnit::Day, RepeatUnit::Week, RepeatUnit::Month, RepeatUnit::Year] {
++        for every in [0, 1, u16::MAX] {
++            let _ = TaskRepeat { every, unit, day: 255 }.next(d(1, 1, 1), d(9999, 12, 31));
++            let _ = TaskRepeat { every, unit, day: 0 }.next(d(9999, 12, 31), d(1, 1, 1));
++        }
++    }
++}
+diff --git a/crates/model/src/lib.rs b/crates/model/src/lib.rs
+index 4d26902c0..f37b5244c 100644
+--- a/crates/model/src/lib.rs
++++ b/crates/model/src/lib.rs
+@@ -29,6 +29,7 @@ pub mod device_limits;
+ mod device_limits_tests;
+ pub mod digital_signature;
+ pub mod encrypting;
++mod everyday;
+ mod ews_server;
+ pub mod gmail;
+ pub mod headers;
+@@ -119,6 +120,7 @@ pub use message::{
+     SealedListing, Sensitivity, normalize_subject, size_label, size_label_in, text_hash,
+ };
+ pub use messages::Messages;
++pub use everyday::{MAX_GROUP_MEMBERS, MAX_QUICK_STEPS, MAX_SAVED_TEXTS, QuickAction, QuickStep, RepeatUnit, SavedText, TaskRepeat};
+ pub use note::{JournalEntry, Note};
+ pub use oauth::{ClientAuth, OAuthDefaults, SaslChoice};
+ pub use offline::{KeepOffline, MAX_IMAP_MESSAGE, OfflineWindow};
+diff --git a/crates/model/src/mailbox.rs b/crates/model/src/mailbox.rs
+index 6ef075e6a..bc3359d03 100644
+--- a/crates/model/src/mailbox.rs
++++ b/crates/model/src/mailbox.rs
+@@ -1736,6 +1736,12 @@ pub struct Mailbox {
+     /// Searches saved from Advanced Search, newest first, shown at the top of Favorites.
+     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sync::lenient_list")]
+     pub search_favorites: Vec<SearchFavorite>,
++    /// Action Shortcuts: several actions on the selected messages under one name.
++    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sync::lenient_list")]
++    pub quick_steps: Vec<crate::QuickStep>,
++    /// Saved text, to put in messages.
++    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sync::lenient_list")]
++    pub saved_texts: Vec<crate::SavedText>,
+     /// The rows of All Accounts (All Inboxes, All Drafts…) put among the Favorites (#2904), in the
+     /// order they were put there. Kept in the mailbox alone, whatever each account's Favorites come
+     /// from: nothing of it is written to a server.
+@@ -1940,6 +1946,8 @@ impl Default for Mailbox {
+             event_checks: Vec::new(),
+             favorites_from_server: Vec::new(),
+             search_favorites: Vec::new(),
++            quick_steps: Vec::new(),
++            saved_texts: Vec::new(),
+             all_accounts_favorites: Vec::new(),
+             queued: Vec::new(),
+             account_categories: BTreeMap::new(),
+@@ -6560,6 +6568,8 @@ impl Mailbox {
+             .chain(self.contact_changes.iter().map(|c| c.contact))
+             .chain(self.rules.iter().map(|r| r.id))
+             .chain(self.search_favorites.iter().map(|f| f.id))
++            .chain(self.quick_steps.iter().map(|q| q.id))
++            .chain(self.saved_texts.iter().map(|t| t.id))
+             .filter(sane)
+             .max()
+             .unwrap_or(0);
+diff --git a/crates/model/src/task.rs b/crates/model/src/task.rs
+index d084dcba4..72b33fe8f 100644
+--- a/crates/model/src/task.rs
++++ b/crates/model/src/task.rs
+@@ -53,6 +53,10 @@ pub struct Task {
+     /// #632 reads and so neither sends it nor offers it, until the to-do is changed there.
+     #[serde(skip_serializing_if = "is_false")]
+     pub kept_here: bool,
++    /// It repeats: marked complete, the next one is made ([`crate::TaskRepeat`]). Kept on this
++    /// computer; a server is not told.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub repeat: Option<crate::TaskRepeat>,
+     /// The key of the item of a .pst file it was brought in from.
+     #[serde(skip_serializing_if = "String::is_empty")]
+     pub imported: String,
 diff --git a/crates/ui-egui/src/backstage.rs b/crates/ui-egui/src/backstage.rs
 index 0053b61f8..56f2cb25e 100644
 --- a/crates/ui-egui/src/backstage.rs
@@ -369,6 +1699,75 @@ index 7e7f4e63e..33d21c6e7 100644
                      right_start = ui.min_rect().min.x;
                  });
              });
+diff --git a/crates/ui-egui/src/compose.rs b/crates/ui-egui/src/compose.rs
+index ca003ba66..16d11f972 100644
+--- a/crates/ui-egui/src/compose.rs
++++ b/crates/ui-egui/src/compose.rs
+@@ -99,6 +99,11 @@ const SUGGESTED_NAME_WIDTH: f32 = 240.0;
+ /// cut with an ellipsis; a finite maximum width is what makes egui truncate rather than wrap.
+ pub(crate) fn suggestion_row(insert: String, who: mailcraft_engine::cmd::compose::Suggestion) -> egui::Suggestion {
+     use egui::{Atom, AtomExt as _, RichText};
++    // A contact group: how many people taking it puts on the line.
++    let who = match &who.members {
++        Some(m) => mailcraft_engine::cmd::compose::Suggestion { email: group_size(mailcraft_model::Address::parse_list(m).len()), ..who },
++        None => who,
++    };
+     let address = Atom::from(RichText::new(who.email).weak()).atom_shrink(true).atom_max_size(vec2(100_000.0, f32::INFINITY));
+     let row = egui::Suggestion::new(insert);
+     if who.name.is_empty() {
+@@ -108,7 +113,14 @@ pub(crate) fn suggestion_row(insert: String, who: mailcraft_engine::cmd::compose
+     row.content((name, Atom::grow(), address))
+ }
+ 
++fn group_size(n: usize) -> String {
++    if n == 1 { "Contact group, 1 person".to_string() } else { format!("Contact group, {n} people") }
++}
++
+ pub(crate) fn completed(first: bool, who: &mailcraft_engine::cmd::compose::Suggestion) -> String {
++    if let Some(members) = &who.members {
++        return format!("{}{members}; ", if first { "" } else { " " });
++    }
+     let name: String = who.name.chars().filter(|c| !c.is_control() && !"\"<>".contains(*c)).collect();
+     let name = name.trim();
+     let written = if name.is_empty() || name.eq_ignore_ascii_case(&who.email) {
+diff --git a/crates/ui-egui/src/compose/spreadsheet_tests.rs b/crates/ui-egui/src/compose/spreadsheet_tests.rs
+index 69ddcd359..a373f3c55 100644
+--- a/crates/ui-egui/src/compose/spreadsheet_tests.rs
++++ b/crates/ui-egui/src/compose/spreadsheet_tests.rs
+@@ -256,8 +256,8 @@ fn the_strips_at_a_table_s_right_and_under_it_add_a_column_and_a_row() {
+         h.event(button(false));
+         h.run_steps(2);
+     };
+-    // The table is about 100 points wide and 48 high: the strip at its right, then the one under it.
+-    click(&mut h, body_at + egui::vec2(109.0, 10.0));
++    // The table is about 136 points wide (a column with an empty cell is at least 96) and 48 high: the strip at its right, then the one under it.
++    click(&mut h, body_at + egui::vec2(145.0, 10.0));
+     assert_eq!(table(h.state()), (2, 3), "a column");
+     let wide = h.state().hit.rect("composeBody", 0).unwrap().min;
+     click(&mut h, wide + egui::vec2(20.0, 57.0));
+diff --git a/crates/ui-egui/src/compose/table.rs b/crates/ui-egui/src/compose/table.rs
+index 0a54e7912..b9c475621 100644
+--- a/crates/ui-egui/src/compose/table.rs
++++ b/crates/ui-egui/src/compose/table.rs
+@@ -15,6 +15,8 @@ use crate::theme::Tokens;
+ 
+ const PADDING: f32 = 4.0;
+ const MIN_ROW: f32 = 24.0;
++/// How wide a column with a cell still to be written in is at least, so that it can be clicked.
++const EMPTY_COLUMN: f32 = 96.0;
+ /// A press this close to the table's outline takes the table, not a cell.
+ const EDGE: f32 = 3.0;
+ 
+@@ -168,7 +170,8 @@ impl TableLayout {
+                 // The paragraph mark needs room at the right. Without it, a right-aligned token
+                 // is shifted into the clip and its first characters are cut off.
+                 let wanted = ctx.fonts_mut(|f| f.layout_job(job.clone()).size().x).min(440.0) + 2.0 * PADDING + mark_room;
+-                let per_column = wanted / (end_column - column) as f32;
++                let empty = cell.colspan == 1 && cell.lines.iter().flatten().all(|run| run.text.is_empty());
++                let per_column = if empty { wanted.max(EMPTY_COLUMN) } else { wanted / (end_column - column) as f32 };
+                 for (slot, width) in occupied.iter_mut().zip(&mut widths).take(end_column).skip(column) {
+                     *slot = (*slot).max(end_row);
+                     *width = width.max(per_column);
 diff --git a/crates/ui-egui/src/credits.rs b/crates/ui-egui/src/credits.rs
 index 11f11bae8..cf841caa8 100644
 --- a/crates/ui-egui/src/credits.rs
@@ -413,10 +1812,19 @@ index 11f11bae8..cf841caa8 100644
          });
      });
 diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
-index bf7e51c69..17475d0d5 100644
+index bf7e51c69..2e7a13813 100644
 --- a/crates/ui-egui/src/dialogs.rs
 +++ b/crates/ui-egui/src/dialogs.rs
-@@ -221,25 +221,6 @@ pub enum AboutTab {
+@@ -209,6 +209,8 @@ pub enum Dialog {
+     Spelling(Box<crate::spelling_dialog::SpellingDialog>),
+     /// Insert › Symbol ([`crate::symbol`]).
+     Symbol(crate::symbol::Symbol),
++    /// Courier's everyday tools ([`crate::everyday`]).
++    Everyday(Box<crate::everyday::Everyday>),
+ }
+ 
+ /// The tabs of About: the program, the people who made it, and the people who test it
+@@ -221,25 +223,6 @@ pub enum AboutTab {
      Testers,
  }
  
@@ -442,7 +1850,15 @@ index bf7e51c69..17475d0d5 100644
  /// What a [`Dialog::Confirm`] asks.
  pub struct Question {
      pub title: String,
-@@ -519,8 +500,8 @@ impl Dialog {
+@@ -390,6 +373,7 @@ impl Dialog {
+             Dialog::ViewSource(_) => "viewSource",
+             Dialog::Security(d) => d.name(),
+             Dialog::Symbol(_) => "symbol",
++            Dialog::Everyday(d) => d.name(),
+             Dialog::Print(_) => "print",
+             Dialog::FindReplace(d) => {
+                 if d.replace {
+@@ -519,8 +503,8 @@ impl Dialog {
              },
              "contributors" => Dialog::About(AboutTab::Contributors),
              // (Never over a report being written or on its way.)
@@ -453,7 +1869,37 @@ index bf7e51c69..17475d0d5 100644
              "testers" => Dialog::About(AboutTab::Testers),
              // An item that repeats is asked about before it opens: just this one, or the series?
              "editEvent" if opening_question(app, params).is_some() => {
-@@ -3319,11 +3300,9 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
+@@ -560,6 +544,12 @@ pub(crate) fn open_dialog(app: &mut MailApp, name: &str, params: &Value) -> Opti
+     if name == "print" {
+         return crate::printing::PrintDialog::open(app, params).map(|d| Dialog::Print(Box::new(d)));
+     }
++    // A contact group is edited in a window of its own.
++    let group = |id: Option<u64>| id.or(app.session.sel.contact).and_then(|id| app.session.mailbox.contact(id)).is_some_and(|c| c.is_group());
++    let name = if name == "editContact" && group(params.get("id").and_then(Value::as_u64)) { "editContactGroup" } else { name };
++    if let Some(d) = crate::everyday::Everyday::open(app, name, params) {
++        return Some(Dialog::Everyday(Box::new(d)));
++    }
+     if name == "symbol" {
+         app.session.doc()?;
+         return Some(Dialog::Symbol(crate::symbol::Symbol::default()));
+@@ -2293,6 +2283,16 @@ pub fn input_dialog(id: &str, params: &Value) -> Option<&'static str> {
+         // (Without an address, a script's `compose.link` removes the link; a person is asked.)
+         "compose.link" if !has("url") => Some("link"),
+         "insert.dateTime" if !has("format") => Some("dateTime"),
++        "insert.emoji" if !has("emoji") => Some("emoji"),
++        "insert.table" if !has("rows") => Some("table"),
++        "insert.quickParts" if !has("id") => Some("savedText"),
++        "people.newGroup" if !has("members") => Some("contactGroup"),
++        "people.editGroup" if !has("members") && !has("name") => Some("editContactGroup"),
++        "tasks.recurrence" if params.get("unit").is_none() => Some("repeatTask"),
++        "quickSteps.new" if !has("actions") => Some("quickStep"),
++        "quickSteps.manage" => Some("quickSteps"),
++        "folder.newSearchFolder" if !has("kind") && !has("query") => Some("searchFolder"),
++        "view.notes" => Some("notes"),
+         "insert.symbol" if !has("char") && !has("code") => Some("symbol"),
+         "edit.find" if !has("text") => Some("find"),
+         "edit.replace" if !has("text") => Some("replace"),
+@@ -3319,11 +3319,9 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
              };
              let open = window(ctx, tl!("About MailCraft"), width, |ui| {
                  ui.horizontal(|ui| {
@@ -468,7 +1914,7 @@ index bf7e51c69..17475d0d5 100644
                          if ui.selectable_label(*tab == which, tl!(label)).clicked() {
                              *tab = which;
                          }
-@@ -3349,15 +3328,8 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
+@@ -3349,15 +3347,8 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
                      egui::RichText::new(crate::i18n::fmt(tl!("Version {version}"), &[("version", env!("CARGO_PKG_VERSION"))])).color(t.text_dim),
                  );
                  ui.label(tl!("Mail, calendar, people and tasks, written from scratch in Rust."));
@@ -485,6 +1931,1038 @@ index bf7e51c69..17475d0d5 100644
                  let parity = mailcraft_engine::catalog::parity(&app.session.registry);
                  ui.label(
                      egui::RichText::new(crate::i18n::fmt(
+@@ -3459,6 +3450,22 @@ pub fn show(app: &mut MailApp, ctx: &egui::Context) {
+             let open = window(ctx, tl!("Move to Contacts Folder"), crate::move_contacts::WIDTH, |ui| done = dialog.show(app, ui, enter));
+             close |= !open || done;
+         }
++        Dialog::Everyday(dialog) => {
++            let mut answer = (false, None);
++            let open = window(ctx, dialog.title(), dialog.width(), |ui| answer = dialog.show(app, ui, enter));
++            close |= !open || answer.0;
++            if close {
++                dialog.closing(app);
++                if dialog.writes() {
++                    app.want_body_focus();
++                }
++            }
++            // (An Action Shortcut saved or opened: the list and its window follow one another.)
++            if let Some(next) = answer.1 {
++                **dialog = next;
++                close = false;
++            }
++        }
+         Dialog::Symbol(dialog) => {
+             let mut done = false;
+             let open = window(ctx, tl!("Symbol"), crate::symbol::WIDTH, |ui| done = dialog.show(app, ui, enter));
+diff --git a/crates/ui-egui/src/everyday.rs b/crates/ui-egui/src/everyday.rs
+new file mode 100644
+index 000000000..9ddc6d15d
+--- /dev/null
++++ b/crates/ui-egui/src/everyday.rs
+@@ -0,0 +1,895 @@
++// SPDX-FileCopyrightText: MailCraft contributors
++// SPDX-License-Identifier: MIT OR Apache-2.0
++//! The windows of Courier's everyday tools (Talio, Dec 2026): Emoji, Table, Saved Text, Contact
++//! Group, Repeat Task, Action Shortcuts, New Search Folder and Notes. Each only collects what its
++//! command needs (`mailcraft_engine::cmd::everyday`).
++
++use egui::{Color32, RichText, Sense, Ui, vec2};
++use mailcraft_engine::cmd::everyday::{EMOJI, MAX_NEW_COLUMNS, MAX_NEW_ROWS, NOTE_COLORS, SEARCH_FOLDERS};
++use mailcraft_model::{AccountChoice, FolderKind, Id, QuickAction, QuickStep, RepeatUnit, contains_ci};
++use serde_json::{Value, json};
++
++use crate::MailApp;
++use crate::dialogs::{button_row, buttons};
++use crate::theme::{Tokens, paint_clipped, regular, semibold};
++use crate::widgets::primary_button;
++
++/// Which window is open, with what it has so far.
++pub enum Everyday {
++    Emoji { query: String },
++    Table { rows: u64, columns: u64, header: bool, error: String },
++    SavedText { name: String, error: String },
++    Group(Group),
++    Repeat { id: Id, unit: Option<RepeatUnit>, every: u64, error: String },
++    Steps { error: String },
++    Step(Box<Step>),
++    SearchFolder { own: bool, name: String, query: String, error: String },
++    Notes(Notes),
++}
++
++#[derive(Default)]
++pub struct Group {
++    id: Option<Id>,
++    name: String,
++    members: String,
++    find: String,
++    error: String,
++}
++
++/// Where an Action Shortcut puts the messages.
++#[derive(Clone, Copy, PartialEq, Eq, Default)]
++enum Goes {
++    #[default]
++    Stay,
++    Move,
++    Archive,
++    Delete,
++}
++
++/// What an Action Shortcut writes.
++#[derive(Clone, Copy, PartialEq, Eq, Default)]
++enum Writes {
++    #[default]
++    Nothing,
++    Reply,
++    Forward,
++}
++
++#[derive(Default)]
++pub struct Step {
++    id: Option<Id>,
++    name: String,
++    read: bool,
++    flag: bool,
++    complete: bool,
++    category: Option<String>,
++    goes: Goes,
++    folder: Option<Id>,
++    writes: Writes,
++    reply: String,
++    to: String,
++    error: String,
++}
++
++#[derive(Default)]
++pub struct Notes {
++    selected: Option<Id>,
++    text: String,
++    query: String,
++    changed: Option<f64>,
++    focus: bool,
++    error: String,
++}
++
++const UNITS: [(RepeatUnit, &str); 4] = [(RepeatUnit::Day, "day"), (RepeatUnit::Week, "week"), (RepeatUnit::Month, "month"), (RepeatUnit::Year, "year")];
++
++/// "Every 2 weeks", for a to-do's details and its window.
++pub fn repeat_text(r: &mailcraft_model::TaskRepeat) -> String {
++    let unit = match r.unit {
++        RepeatUnit::Day => "day",
++        RepeatUnit::Week => "week",
++        RepeatUnit::Month => "month",
++        RepeatUnit::Year => "year",
++    };
++    if r.every == 1 { format!("Every {unit}") } else { format!("Every {} {unit}s", r.every) }
++}
++
++impl Everyday {
++    /// The window called `name`; `None` when it can't open now.
++    pub fn open(app: &MailApp, name: &str, params: &Value) -> Option<Everyday> {
++        let id = params.get("id").and_then(Value::as_u64);
++        let mailbox = &app.session.mailbox;
++        Some(match name {
++            "emoji" => {
++                app.session.doc()?;
++                Everyday::Emoji { query: String::new() }
++            }
++            "table" => {
++                app.session.compose.as_ref()?;
++                Everyday::Table { rows: 3, columns: 3, header: true, error: String::new() }
++            }
++            "savedText" => {
++                app.session.doc()?;
++                Everyday::SavedText { name: String::new(), error: String::new() }
++            }
++            "contactGroup" => {
++                // The contacts picked together in the list are its first members.
++                let members: Vec<String> = app.people_picked.iter().filter_map(|id| mailbox.contact(*id)).filter_map(|c| c.recipients()).collect();
++                Everyday::Group(Group { members: lines(&members.join("; ")), ..Default::default() })
++            }
++            "editContactGroup" => {
++                let c = mailbox.contact(id.or(app.session.sel.contact)?).filter(|c| c.is_group())?;
++                Everyday::Group(Group { id: Some(c.id), name: c.name(), members: lines(&c.recipients().unwrap_or_default()), ..Default::default() })
++            }
++            "repeatTask" => {
++                let t = mailbox.task(id.or(app.session.sel.task)?)?;
++                let every = t.repeat.map_or(1, |r| u64::from(r.every));
++                Everyday::Repeat { id: t.id, unit: t.repeat.map_or(Some(RepeatUnit::Week), |r| Some(r.unit)), every, error: String::new() }
++            }
++            "quickSteps" => Everyday::Steps { error: String::new() },
++            "quickStep" => {
++                let step = id.and_then(|id| mailbox.quick_steps.iter().find(|q| q.id == id));
++                Everyday::Step(Box::new(step.map(Step::of).unwrap_or_default()))
++            }
++            "searchFolder" => {
++                let query = app.search_text.trim().to_string();
++                Everyday::SearchFolder { own: !query.is_empty(), name: String::new(), query, error: String::new() }
++            }
++            "notes" => {
++                let newest = mailbox.notes.values().max_by_key(|n| (n.modified, n.id));
++                Everyday::Notes(Notes { selected: newest.map(|n| n.id), text: newest.map(|n| n.text.clone()).unwrap_or_default(), focus: true, ..Default::default() })
++            }
++            _ => return None,
++        })
++    }
++
++    pub fn name(&self) -> &'static str {
++        match self {
++            Everyday::Emoji { .. } => "emoji",
++            Everyday::Table { .. } => "table",
++            Everyday::SavedText { .. } => "savedText",
++            Everyday::Group(g) if g.id.is_some() => "editContactGroup",
++            Everyday::Group(_) => "contactGroup",
++            Everyday::Repeat { .. } => "repeatTask",
++            Everyday::Steps { .. } => "quickSteps",
++            Everyday::Step(_) => "quickStep",
++            Everyday::SearchFolder { .. } => "searchFolder",
++            Everyday::Notes(_) => "notes",
++        }
++    }
++
++    pub fn title(&self) -> &'static str {
++        match self {
++            Everyday::Emoji { .. } => tl!("Emoji"),
++            Everyday::Table { .. } => tl!("Insert Table"),
++            Everyday::SavedText { .. } => tl!("Saved Text"),
++            Everyday::Group(g) if g.id.is_some() => tl!("Contact Group"),
++            Everyday::Group(_) => tl!("New Contact Group"),
++            Everyday::Repeat { .. } => tl!("Repeat Task"),
++            Everyday::Steps { .. } => tl!("Action Shortcuts"),
++            Everyday::Step(s) if s.id.is_some() => tl!("Edit Action Shortcut"),
++            Everyday::Step(_) => tl!("New Action Shortcut"),
++            Everyday::SearchFolder { .. } => tl!("New Search Folder"),
++            Everyday::Notes(_) => tl!("Notes"),
++        }
++    }
++
++    pub fn width(&self) -> f32 {
++        match self {
++            Everyday::Emoji { .. } => 400.0,
++            Everyday::Table { .. } | Everyday::Repeat { .. } => 320.0,
++            Everyday::Notes(_) => 680.0,
++            _ => 440.0,
++        }
++    }
++
++    /// Whether the keyboard goes back to the text being written once it closes.
++    pub fn writes(&self) -> bool {
++        matches!(self, Everyday::Emoji { .. } | Everyday::Table { .. } | Everyday::SavedText { .. })
++    }
++
++    /// The window is closing, whichever way: what was typed in a note is kept.
++    pub fn closing(&mut self, app: &mut MailApp) {
++        if let Everyday::Notes(n) = self {
++            n.save(app);
++            n.drop_if_empty(app);
++        }
++    }
++
++    /// Draws it; whether it is done, and the window to open next.
++    pub fn show(&mut self, app: &mut MailApp, ui: &mut Ui, enter: bool) -> (bool, Option<Everyday>) {
++        let t = Tokens::get(ui.ctx());
++        let mut next = None;
++        let done = match self {
++            Everyday::Emoji { query } => emoji(app, ui, query, &t),
++            Everyday::Table { rows, columns, header, error } => table(app, ui, (rows, columns, header), error, enter),
++            Everyday::SavedText { name, error } => saved_text(app, ui, name, error, &t),
++            Everyday::Group(g) => g.show(app, ui, &t),
++            Everyday::Repeat { id, unit, every, error } => repeat(app, ui, *id, unit, every, error, enter),
++            Everyday::Steps { error } => steps(app, ui, error, &mut next, &t),
++            Everyday::Step(s) => {
++                let done = s.show(app, ui, &t);
++                if done {
++                    next = Some(Everyday::Steps { error: String::new() });
++                }
++                done
++            }
++            Everyday::SearchFolder { own, name, query, error } => search_folder(app, ui, (own, name, query), error, enter),
++            Everyday::Notes(n) => n.show(app, ui, &t),
++        };
++        (done || next.is_some(), next)
++    }
++}
++
++/// A recipient line, one person to a line.
++fn lines(line: &str) -> String {
++    mailcraft_model::Address::parse_list(line).iter().map(mailcraft_model::Address::full).collect::<Vec<_>>().join("\n")
++}
++
++fn field(ui: &mut Ui, text: &mut String, hint: &str) -> egui::Response {
++    crate::text_menu::field(ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY)))
++}
++
++fn refused(ui: &mut Ui, error: &str) {
++    if !error.is_empty() {
++        let t = Tokens::get(ui.ctx());
++        ui.label(RichText::new(error).color(t.red));
++    }
++}
++
++/// A row to click: a line, and a dim one under it.
++fn row(ui: &mut Ui, first: &str, second: &str, on: bool) -> egui::Response {
++    let t = Tokens::get(ui.ctx());
++    let height = if second.is_empty() { 26.0 } else { 38.0 };
++    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
++    if on || resp.hovered() {
++        ui.painter().rect_filled(r, 4.0, if on { t.selection } else { t.hover });
++    }
++    let y = if second.is_empty() { r.center().y } else { r.min.y + 11.0 };
++    paint_clipped(ui.painter(), egui::pos2(r.min.x + 10.0, y), r.width() - 20.0, first, regular(13.0), t.text);
++    if !second.is_empty() {
++        paint_clipped(ui.painter(), egui::pos2(r.min.x + 10.0, r.min.y + 27.0), r.width() - 20.0, second, regular(11.0), t.text_dim);
++    }
++    let said = first.to_string();
++    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &said));
++    resp
++}
++
++/// The first line of a text, for a list.
++fn first_line(text: &str) -> String {
++    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().chars().take(120).collect()
++}
++
++fn close_row(ui: &mut Ui) -> bool {
++    let mut done = false;
++    button_row(ui, |ui| done = ui.add(egui::Button::new(tl!("Close")).min_size(vec2(72.0, 26.0))).clicked());
++    done
++}
++
++fn emoji(app: &mut MailApp, ui: &mut Ui, query: &mut String, t: &Tokens) -> bool {
++    egui::ScrollArea::vertical().max_height(330.0).auto_shrink([false, true]).show(ui, |ui| {
++        for (group, list) in EMOJI {
++            ui.label(RichText::new(group).font(semibold(11.5)).color(t.text_dim));
++            ui.horizontal_wrapped(|ui| {
++                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
++                for e in list {
++                    let (r, resp) = ui.allocate_exact_size(vec2(36.0, 34.0), Sense::click());
++                    if resp.hovered() {
++                        ui.painter().rect_filled(r, 4.0, t.hover);
++                    }
++                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *e, regular(20.0), t.text);
++                    app.hit.add("emojiCell", e.chars().next().map_or(0, |c| u64::from(u32::from(c))), r);
++                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *e));
++                    if resp.clicked()
++                        && let Err(why) = app.execute("insert.emoji", json!({"emoji": e}))
++                    {
++                        *query = why;
++                    }
++                }
++            });
++        }
++    });
++    refused(ui, query);
++    close_row(ui)
++}
++
++fn table(app: &mut MailApp, ui: &mut Ui, (rows, columns, header): (&mut u64, &mut u64, &mut bool), error: &mut String, enter: bool) -> bool {
++    egui::Grid::new("new_table").num_columns(2).spacing(vec2(16.0, 8.0)).show(ui, |ui| {
++        ui.label(tl!("Columns"));
++        ui.add(egui::DragValue::new(columns).range(1..=MAX_NEW_COLUMNS));
++        ui.end_row();
++        ui.label(tl!("Rows"));
++        ui.add(egui::DragValue::new(rows).range(1..=MAX_NEW_ROWS));
++        ui.end_row();
++    });
++    ui.checkbox(header, "The first row is a heading");
++    refused(ui, error);
++    let (ok, cancel) = buttons(ui, tl!("Insert"), true);
++    if ok || enter {
++        match app.execute("insert.table", json!({"rows": *rows, "columns": *columns, "header": *header})) {
++            Ok(_) => return true,
++            Err(e) => *error = e,
++        }
++    }
++    cancel
++}
++
++fn saved_text(app: &mut MailApp, ui: &mut Ui, name: &mut String, error: &mut String, t: &Tokens) -> bool {
++    let list: Vec<(Id, String, String)> = app.session.mailbox.saved_texts.iter().map(|s| (s.id, s.name.clone(), first_line(&s.text))).collect();
++    let mut done = false;
++    if list.is_empty() {
++        ui.label(RichText::new("Nothing saved yet. Select text in your message, give it a name here, and save it.").color(t.text_dim));
++    } else {
++        ui.label(RichText::new("Click one to put it in your message.").color(t.text_dim));
++    }
++    egui::ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
++        ui.spacing_mut().item_spacing = vec2(4.0, 1.0);
++        for (id, title, start) in &list {
++            ui.horizontal(|ui| {
++                ui.allocate_ui(vec2(ui.available_width() - 70.0, 38.0), |ui| {
++                    let r = row(ui, title, start, false);
++                    app.hit.add("savedText", *id, r.rect);
++                    if r.clicked() {
++                        match app.execute("insert.quickParts", json!({"id": id})) {
++                            Ok(_) => done = true,
++                            Err(e) => *error = e,
++                        }
++                    }
++                });
++                if ui.button(tl!("Delete")).clicked()
++                    && let Err(e) = app.execute("savedText.delete", json!({"id": id}))
++                {
++                    *error = e;
++                }
++            });
++        }
++    });
++    ui.separator();
++    let selected = app.session.doc().is_some_and(|(body, _)| body.selection().start() != body.selection().end());
++    ui.label(if selected { "Save the selected text as:" } else { "To save new text, close this and select the text first." });
++    if selected {
++        ui.horizontal(|ui| {
++            ui.allocate_ui(vec2(ui.available_width() - 80.0, 26.0), |ui| field(ui, name, tl!("Name")));
++            if primary_button(ui, tl!("Save"), !name.trim().is_empty()).clicked() {
++                match app.execute("savedText.save", json!({"name": name.trim()})) {
++                    Ok(_) => {
++                        name.clear();
++                        error.clear();
++                    }
++                    Err(e) => *error = e,
++                }
++            }
++        });
++    }
++    refused(ui, error);
++    close_row(ui) || done
++}
++
++impl Group {
++    fn show(&mut self, app: &mut MailApp, ui: &mut Ui, t: &Tokens) -> bool {
++        ui.label(tl!("Name"));
++        let resp = field(ui, &mut self.name, "Sales team");
++        if self.name.is_empty() && self.members.is_empty() && self.find.is_empty() {
++            crate::text_menu::hold(&resp);
++        }
++        ui.label("People, one to a line");
++        egui::ScrollArea::vertical().id_salt("group_members").max_height(150.0).show(ui, |ui| {
++            crate::text_menu::field(
++                ui.add(egui::TextEdit::multiline(&mut self.members).hint_text("Ann <ann@example.com>").desired_rows(6).desired_width(f32::INFINITY)),
++            );
++        });
++        field(ui, &mut self.find, "Find a contact to add");
++        let q = self.find.trim();
++        if !q.is_empty() {
++            let found: Vec<(Id, String, String)> = mailcraft_engine::cmd::people::sorted_of(&app.session, q, AccountChoice::All)
++                .into_iter()
++                .filter_map(|id| app.session.mailbox.contact(id))
++                .filter(|c| Some(c.id) != self.id)
++                .filter_map(|c| Some((c.id, c.name(), c.recipients()?)))
++                .take(5)
++                .collect();
++            if found.is_empty() {
++                ui.label(RichText::new(tl!("Nothing matches.")).color(t.text_dim));
++            }
++            ui.spacing_mut().item_spacing.y = 1.0;
++            let mut add = None;
++            for (id, name, who) in &found {
++                let r = row(ui, name, who, false);
++                app.hit.add("groupPick", *id, r.rect);
++                if r.clicked() {
++                    add = Some(who.clone());
++                }
++            }
++            ui.spacing_mut().item_spacing.y = 8.0;
++            if let Some(who) = add {
++                let had = self.members.trim_end().to_string();
++                self.members = if had.is_empty() { lines(&who) } else { format!("{had}\n{}", lines(&who)) };
++                self.find.clear();
++            }
++        }
++        refused(ui, &self.error);
++        let ready = !self.name.trim().is_empty() && !self.members.trim().is_empty();
++        let (ok, cancel) = buttons(ui, tl!("Save"), ready);
++        if ok {
++            let mut params = json!({"name": self.name.trim(), "members": self.members});
++            let command = if let Some(id) = self.id {
++                params["id"] = json!(id);
++                "people.editGroup"
++            } else {
++                "people.newGroup"
++            };
++            match app.execute(command, params) {
++                Ok(_) => return true,
++                Err(e) => self.error = e,
++            }
++        }
++        cancel
++    }
++}
++
++fn repeat(app: &mut MailApp, ui: &mut Ui, id: Id, unit: &mut Option<RepeatUnit>, every: &mut u64, error: &mut String, enter: bool) -> bool {
++    ui.radio_value(unit, None, "Doesn't repeat");
++    for (u, name) in UNITS {
++        ui.radio_value(unit, Some(u), if *every == 1 { format!("Every {name}") } else { format!("Every {every} {name}s") });
++    }
++    if unit.is_some() {
++        ui.horizontal(|ui| {
++            ui.label("Repeat every");
++            ui.add(egui::DragValue::new(every).range(1..=99));
++        });
++        ui.label(RichText::new("When you mark it complete, the next one is added.").size(11.5));
++    }
++    refused(ui, error);
++    let (ok, cancel) = buttons(ui, tl!("Save"), true);
++    if ok || enter {
++        match app.execute("tasks.recurrence", json!({"id": id, "unit": *unit, "every": *every})) {
++            Ok(_) => return true,
++            Err(e) => *error = e,
++        }
++    }
++    cancel
++}
++
++// ---- Action Shortcuts ----
++
++/// What an Action Shortcut does, in words.
++fn step_text(app: &MailApp, step: &QuickStep) -> String {
++    let say = |a: &QuickAction| match a {
++        QuickAction::MarkRead => "mark as read".to_string(),
++        QuickAction::Flag => "flag".to_string(),
++        QuickAction::MarkComplete => "mark complete".to_string(),
++        QuickAction::Categorize { category } => format!("categorize as {category}"),
++        QuickAction::Move { folder } => match app.session.mailbox.folder(*folder) {
++            Some(f) => format!("move to {}", crate::nav::folder_name(f)),
++            None => "move to a folder that is gone".to_string(),
++        },
++        QuickAction::Archive => "archive".to_string(),
++        QuickAction::Delete => "delete".to_string(),
++        QuickAction::Reply { .. } => "open a reply".to_string(),
++        QuickAction::Forward { to } => format!("open a forward to {to}"),
++    };
++    let mut text = step.actions.iter().map(say).collect::<Vec<_>>().join(", ");
++    if let Some(first) = text.get(..1).map(str::to_uppercase) {
++        text.replace_range(..1, &first);
++    }
++    text
++}
++
++/// Runs an Action Shortcut on the selected messages, and opens the reply or the forward it writes.
++pub fn run_step(app: &mut MailApp, id: Id) {
++    let answer = match app.run("quickSteps.run", json!({"id": id})) {
++        Ok(v) => v,
++        Err(e) => {
++            app.status(e);
++            return;
++        }
++    };
++    let name = answer.get("name").and_then(Value::as_str).unwrap_or_default();
++    app.status(format!("Action Shortcut done: {name}"));
++    for next in answer.get("then").and_then(Value::as_array).into_iter().flatten() {
++        let (Some(command), Some(params)) = (next.get("command").and_then(Value::as_str), next.get("params")) else { continue };
++        if let Err(e) = app.run(command, params.clone()) {
++            app.status(e);
++            return;
++        }
++        if let Some(to) = next.get("to") {
++            let _ = app.execute("compose.set", json!({"to": to}));
++        }
++        if let Some(text) = next.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
++            let _ = app.execute("compose.type", json!({"text": text}));
++        }
++    }
++}
++
++/// Home › Action Shortcuts ▾.
++pub fn steps_menu(ui: &mut Ui, app: &mut MailApp) {
++    let list: Vec<(Id, String, String)> =
++        app.session.mailbox.quick_steps.iter().map(|q| (q.id, q.name.clone(), step_text(app, q))).collect();
++    let can = app.enabled("quickSteps.run");
++    for (id, name, what) in &list {
++        let resp = ui.add_enabled(can, egui::Button::new(name.as_str()).min_size(vec2(190.0, 0.0))).on_hover_text(what.as_str());
++        app.hit.add("quickStep", *id, resp.rect);
++        if resp.on_disabled_hover_text(tl!("Select a message first")).clicked() {
++            run_step(app, *id);
++            ui.close();
++        }
++    }
++    if !list.is_empty() {
++        ui.separator();
++    }
++    crate::widgets::mi(ui, app, "New Action Shortcut…", "quickSteps.new", json!({}));
++    crate::widgets::mi(ui, app, "Manage Action Shortcuts…", "quickSteps.manage", json!({}));
++}
++
++fn steps(app: &mut MailApp, ui: &mut Ui, error: &mut String, next: &mut Option<Everyday>, t: &Tokens) -> bool {
++    let list = app.session.mailbox.quick_steps.clone();
++    if list.is_empty() {
++        ui.label(RichText::new("An Action Shortcut does several things to the selected messages with one click, such as mark as read and move to a folder.").color(t.text_dim));
++    }
++    egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
++        ui.spacing_mut().item_spacing = vec2(4.0, 1.0);
++        for step in &list {
++            ui.horizontal(|ui| {
++                ui.allocate_ui(vec2(ui.available_width() - 70.0, 38.0), |ui| {
++                    if row(ui, &step.name, &step_text(app, step), false).on_hover_text(tl!("Edit")).clicked() {
++                        *next = Some(Everyday::Step(Box::new(Step::of(step))));
++                    }
++                });
++                if ui.button(tl!("Delete")).clicked()
++                    && let Err(e) = app.execute("quickSteps.delete", json!({"id": step.id}))
++                {
++                    *error = e;
++                }
++            });
++        }
++    });
++    refused(ui, error);
++    let mut done = false;
++    button_row(ui, |ui| {
++        if primary_button(ui, tl!("New…"), true).clicked() {
++            *next = Some(Everyday::Step(Box::default()));
++        }
++        done = ui.add(egui::Button::new(tl!("Close")).min_size(vec2(72.0, 26.0))).clicked();
++    });
++    done
++}
++
++impl Step {
++    fn of(q: &QuickStep) -> Step {
++        let mut s = Step { id: Some(q.id), name: q.name.clone(), ..Default::default() };
++        for a in &q.actions {
++            match a {
++                QuickAction::MarkRead => s.read = true,
++                QuickAction::Flag => s.flag = true,
++                QuickAction::MarkComplete => s.complete = true,
++                QuickAction::Categorize { category } => s.category = Some(category.clone()),
++                QuickAction::Move { folder } => (s.goes, s.folder) = (Goes::Move, Some(*folder)),
++                QuickAction::Archive => s.goes = Goes::Archive,
++                QuickAction::Delete => s.goes = Goes::Delete,
++                QuickAction::Reply { text } => (s.writes, s.reply) = (Writes::Reply, text.clone()),
++                QuickAction::Forward { to } => (s.writes, s.to) = (Writes::Forward, to.clone()),
++            }
++        }
++        s
++    }
++
++    fn actions(&self) -> Vec<QuickAction> {
++        let mut out = Vec::new();
++        if self.read {
++            out.push(QuickAction::MarkRead);
++        }
++        if self.flag {
++            out.push(QuickAction::Flag);
++        }
++        if self.complete {
++            out.push(QuickAction::MarkComplete);
++        }
++        if let Some(category) = self.category.clone() {
++            out.push(QuickAction::Categorize { category });
++        }
++        match self.writes {
++            Writes::Nothing => {}
++            Writes::Reply => out.push(QuickAction::Reply { text: self.reply.clone() }),
++            Writes::Forward => out.push(QuickAction::Forward { to: self.to.clone() }),
++        }
++        match self.goes {
++            Goes::Stay => {}
++            Goes::Move => out.push(QuickAction::Move { folder: self.folder.unwrap_or_default() }),
++            Goes::Archive => out.push(QuickAction::Archive),
++            Goes::Delete => out.push(QuickAction::Delete),
++        }
++        out
++    }
++
++    fn show(&mut self, app: &mut MailApp, ui: &mut Ui, t: &Tokens) -> bool {
++        let heading = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).font(semibold(12.5)).color(t.text));
++        ui.label(tl!("Name"));
++        let resp = field(ui, &mut self.name, "Done with this");
++        if self.name.is_empty() && self.id.is_none() {
++            crate::text_menu::hold(&resp);
++        }
++        heading(ui, "Do this to the selected messages");
++        ui.horizontal(|ui| {
++            ui.checkbox(&mut self.read, tl!("Mark as Read"));
++            if ui.checkbox(&mut self.flag, "Flag").clicked() && self.flag {
++                self.complete = false;
++            }
++            if ui.checkbox(&mut self.complete, tl!("Mark Complete")).clicked() && self.complete {
++                self.flag = false;
++            }
++        });
++        let categories: Vec<String> = app.session.mailbox.every_category().iter().map(|c| c.name.clone()).collect();
++        ui.horizontal(|ui| {
++            ui.label(tl!("Category"));
++            egui::ComboBox::from_id_salt("step_category").width(220.0).selected_text(self.category.as_deref().unwrap_or(tl!("None"))).show_ui(ui, |ui| {
++                ui.selectable_value(&mut self.category, None, tl!("None"));
++                for c in categories {
++                    ui.selectable_value(&mut self.category, Some(c.clone()), c);
++                }
++            });
++        });
++        heading(ui, "Then put them");
++        ui.horizontal_wrapped(|ui| {
++            ui.radio_value(&mut self.goes, Goes::Stay, "Nowhere");
++            ui.radio_value(&mut self.goes, Goes::Move, "In a folder");
++            ui.radio_value(&mut self.goes, Goes::Archive, tl!("Archive"));
++            ui.radio_value(&mut self.goes, Goes::Delete, tl!("Deleted Items"));
++        });
++        if self.goes == Goes::Move {
++            let mailbox = &app.session.mailbox;
++            let several = mailbox.accounts.len() > 1;
++            let called = |id: Id| {
++                let f = mailbox.folder(id)?;
++                let path = crate::nav::folder_path(mailbox, id);
++                Some(if several { format!("{path} ({})", crate::widgets::place_name(mailbox, f.account)) } else { path })
++            };
++            let folders: Vec<(Id, String)> =
++                mailbox.folders.iter().filter(|f| f.kind != FolderKind::Outbox).filter_map(|f| Some((f.id, called(f.id)?))).collect();
++            let shown = self.folder.and_then(called).unwrap_or_else(|| "Choose a folder".to_string());
++            egui::ComboBox::from_id_salt("step_folder").width(320.0).selected_text(shown).show_ui(ui, |ui| {
++                for (id, name) in folders {
++                    ui.selectable_value(&mut self.folder, Some(id), name);
++                }
++            });
++        }
++        heading(ui, "And open");
++        ui.horizontal_wrapped(|ui| {
++            ui.radio_value(&mut self.writes, Writes::Nothing, "Nothing");
++            ui.radio_value(&mut self.writes, Writes::Reply, "A reply");
++            ui.radio_value(&mut self.writes, Writes::Forward, "A forward");
++        });
++        match self.writes {
++            Writes::Nothing => {}
++            Writes::Reply => {
++                crate::text_menu::field(
++                    ui.add(egui::TextEdit::multiline(&mut self.reply).hint_text("What the reply says").desired_rows(3).desired_width(f32::INFINITY)),
++                );
++            }
++            Writes::Forward => {
++                field(ui, &mut self.to, tl!("Names or addresses, separated by ;"));
++            }
++        }
++        if self.writes != Writes::Nothing {
++            ui.label(RichText::new("You check it and press Send yourself.").size(11.5).color(t.text_dim));
++        }
++        refused(ui, &self.error);
++        let actions = self.actions();
++        let ready = !self.name.trim().is_empty() && !actions.is_empty() && (self.goes != Goes::Move || self.folder.is_some());
++        let (ok, cancel) = buttons(ui, tl!("Save"), ready);
++        if ok {
++            let mut params = json!({"name": self.name.trim(), "actions": actions});
++            if let Some(id) = self.id {
++                params["id"] = json!(id);
++            }
++            match app.execute("quickSteps.new", params) {
++                Ok(_) => return true,
++                Err(e) => self.error = e,
++            }
++        }
++        cancel
++    }
++}
++
++fn search_folder(app: &mut MailApp, ui: &mut Ui, (own, name, query): (&mut bool, &mut String, &mut String), error: &mut String, enter: bool) -> bool {
++    let mut params = None;
++    ui.label("A search folder always shows the mail that matches, from every folder. It appears under Favorites.");
++    ui.spacing_mut().item_spacing.y = 1.0;
++    for (kind, label, query) in SEARCH_FOLDERS {
++        if app.session.mailbox.search_favorites.iter().any(|f| f.query == query && f.scope == "everywhere") {
++            continue;
++        }
++        let r = row(ui, tl!(label), "", false);
++        app.hit.add("searchFolderKind", crate::ribbon::hit_id(kind), r.rect);
++        if r.clicked() {
++            params = Some(json!({"kind": kind}));
++        }
++    }
++    ui.spacing_mut().item_spacing.y = 8.0;
++    ui.checkbox(own, "Make my own");
++    if *own {
++        field(ui, name, tl!("Name"));
++        field(ui, query, "What to search for, such as from:ann budget");
++    }
++    refused(ui, error);
++    let ready = *own && !name.trim().is_empty() && !query.trim().is_empty();
++    let mut cancel = false;
++    button_row(ui, |ui| {
++        if *own && (primary_button(ui, tl!("Save"), ready).clicked() || (enter && ready)) {
++            params = Some(json!({"name": name.trim(), "query": query.trim()}));
++        }
++        cancel = ui.add(egui::Button::new(tl!("Cancel")).min_size(vec2(72.0, 26.0))).clicked();
++    });
++    if let Some(params) = params {
++        match app.execute("folder.newSearchFolder", params) {
++            Ok(_) => {
++                app.status("The search folder is under Favorites");
++                return true;
++            }
++            Err(e) => *error = e,
++        }
++    }
++    cancel
++}
++
++// ---- notes ----
++
++/// A note's paper, the same in light and dark; its ink is dark on every one.
++fn paper(color: &str) -> Color32 {
++    match color {
++        "blue" => Color32::from_rgb(0xD6, 0xE6, 0xFB),
++        "green" => Color32::from_rgb(0xD8, 0xF0, 0xD5),
++        "pink" => Color32::from_rgb(0xFB, 0xDC, 0xE6),
++        "white" => Color32::from_rgb(0xFA, 0xFA, 0xFA),
++        _ => Color32::from_rgb(0xFD, 0xF3, 0xC4),
++    }
++}
++const INK: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
++
++impl Notes {
++    fn save(&mut self, app: &mut MailApp) {
++        self.changed = None;
++        let Some(id) = self.selected else { return };
++        if app.session.mailbox.notes.get(&id).is_some_and(|n| n.text != self.text)
++            && let Err(e) = app.execute("notes.edit", json!({"id": id, "text": self.text}))
++        {
++            self.error = e;
++        }
++    }
++
++    /// A note nothing was written in isn't kept.
++    fn drop_if_empty(&mut self, app: &mut MailApp) {
++        if let Some(id) = self.selected
++            && app.session.mailbox.notes.get(&id).is_some_and(|n| n.text.trim().is_empty())
++        {
++            let _ = app.execute("notes.delete", json!({"id": id}));
++            self.selected = None;
++        }
++    }
++
++    fn pick(&mut self, app: &mut MailApp, id: Option<Id>) {
++        self.save(app);
++        if id != self.selected {
++            self.drop_if_empty(app);
++        }
++        self.selected = id;
++        self.text = id.and_then(|id| app.session.mailbox.notes.get(&id)).map(|n| n.text.clone()).unwrap_or_default();
++        self.focus = true;
++    }
++
++    fn show(&mut self, app: &mut MailApp, ui: &mut Ui, t: &Tokens) -> bool {
++        if self.selected.is_some_and(|id| !app.session.mailbox.notes.contains_key(&id)) {
++            self.selected = None;
++        }
++        let q = self.query.trim().to_string();
++        let mut list: Vec<(Id, i64, String, String)> = app
++            .session
++            .mailbox
++            .notes
++            .values()
++            .filter(|n| q.is_empty() || contains_ci(&n.text, &q))
++            .map(|n| (n.id, n.modified, first_line(&n.text), n.color.clone()))
++            .collect();
++        list.sort_by_key(|n| std::cmp::Reverse((n.1, n.0)));
++        let mut pick = None;
++        ui.horizontal_top(|ui| {
++            ui.allocate_ui_with_layout(vec2(220.0, 360.0), egui::Layout::top_down(egui::Align::Min), |ui| {
++                ui.set_width(220.0);
++                field(ui, &mut self.query, "Search notes");
++                if primary_button(ui, "New Note", true).clicked() {
++                    self.save(app);
++                    self.drop_if_empty(app);
++                    match app.execute("notes.new", json!({})) {
++                        Ok(v) => {
++                            self.selected = v.get("id").and_then(Value::as_u64);
++                            self.text.clear();
++                            self.query.clear();
++                            self.focus = true;
++                        }
++                        Err(e) => self.error = e,
++                    }
++                }
++                egui::ScrollArea::vertical().id_salt("note_list").max_height(290.0).auto_shrink([false, false]).show(ui, |ui| {
++                    ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
++                    if list.is_empty() {
++                        ui.label(RichText::new(if q.is_empty() { "No notes yet." } else { "Nothing matches." }).color(t.text_dim));
++                    }
++                    for (id, modified, first, color) in &list {
++                        let title = if first.is_empty() { "New note" } else { first.as_str() };
++                        let on = self.selected == Some(*id);
++                        let r = row(ui, title, &app.session.local(*modified).date.medium(), on);
++                        ui.painter().rect_filled(egui::Rect::from_min_size(r.rect.min, vec2(4.0, r.rect.height())), 0.0, paper(color));
++                        app.hit.add("note", *id, r.rect);
++                        if r.clicked() && !on {
++                            pick = Some(*id);
++                        }
++                    }
++                });
++            });
++            ui.vertical(|ui| {
++                let Some(id) = self.selected else {
++                    ui.label(RichText::new("Choose a note, or make a new one.").color(t.text_dim));
++                    return;
++                };
++                let color = app.session.mailbox.notes.get(&id).map(|n| n.color.clone()).unwrap_or_default();
++                egui::Frame::NONE.fill(paper(&color)).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
++                    egui::ScrollArea::vertical().id_salt(("note_text", id)).max_height(330.0).min_scrolled_height(330.0).show(ui, |ui| {
++                        let edit = egui::TextEdit::multiline(&mut self.text)
++                            .id(egui::Id::unique("note_editor"))
++                            .frame(egui::Frame::NONE)
++                            .text_color(INK)
++                            .hint_text(RichText::new("Write here").color(Color32::from_rgb(0x70, 0x70, 0x70)))
++                            .desired_rows(20)
++                            .desired_width(f32::INFINITY);
++                        let resp = crate::text_menu::field(ui.add(edit));
++                        if std::mem::take(&mut self.focus) {
++                            resp.request_focus();
++                        }
++                        let now = ui.input(|i| i.time);
++                        if resp.changed() {
++                            self.changed = Some(now);
++                        }
++                        // Saved when the typing pauses, and when the note is left.
++                        if resp.lost_focus() || self.changed.is_some_and(|at| now - at > 2.0) {
++                            self.save(app);
++                        } else if self.changed.is_some() {
++                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
++                        }
++                    });
++                });
++                ui.horizontal(|ui| {
++                    for name in NOTE_COLORS {
++                        let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
++                        let edge = if name == color { egui::Stroke::new(2.0, t.accent) } else { egui::Stroke::new(1.0, t.border_strong) };
++                        ui.painter().rect(r.shrink(2.0), 4.0, paper(name), edge, egui::StrokeKind::Inside);
++                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, name == color, name));
++                        if resp.on_hover_text(name).clicked()
++                            && let Err(e) = app.execute("notes.edit", json!({"id": id, "color": name}))
++                        {
++                            self.error = e;
++                        }
++                    }
++                    if ui.button(tl!("Delete")).clicked() {
++                        match app.execute("notes.delete", json!({"id": id})) {
++                            Ok(_) => {
++                                self.selected = None;
++                                self.text.clear();
++                                self.changed = None;
++                                app.status("Note deleted. Undo brings it back.");
++                            }
++                            Err(e) => self.error = e,
++                        }
++                    }
++                });
++            });
++        });
++        if let Some(id) = pick {
++            self.pick(app, Some(id));
++        }
++        refused(ui, &self.error);
++        close_row(ui)
++    }
++}
++
++#[cfg(test)]
++#[path = "everyday_tests.rs"]
++mod everyday_tests;
+diff --git a/crates/ui-egui/src/everyday_tests.rs b/crates/ui-egui/src/everyday_tests.rs
+new file mode 100644
+index 000000000..dab8b0882
+--- /dev/null
++++ b/crates/ui-egui/src/everyday_tests.rs
+@@ -0,0 +1,102 @@
++// SPDX-FileCopyrightText: MailCraft contributors
++// SPDX-License-Identifier: MIT OR Apache-2.0
++//! The windows of the everyday tools, drawn and used as a person would.
++
++use egui::vec2;
++use egui_kittest::Harness;
++use egui_kittest::kittest::Queryable as _;
++use mailcraft_engine::{Session, sample};
++use serde_json::json;
++
++use crate::dialogs::Dialog;
++use crate::{MailApp, Services};
++
++const NOW: i64 = 1_790_000_000;
++
++fn window() -> Harness<'static, MailApp> {
++    let app = MailApp::new(Session::at(sample::mailbox(NOW, 0), NOW, 0), Services::default());
++    let mut h = Harness::builder().with_accessibility_check(false).allow_missing_glyphs().with_size(vec2(1280.0, 860.0)).build_ui_state(
++        |ui, app: &mut MailApp| {
++            let ctx = ui.ctx().clone();
++            app.logic(&ctx);
++            app.ui(ui);
++        },
++        app,
++    );
++    h.run_steps(4);
++    h
++}
++
++fn open(h: &mut Harness<'static, MailApp>, id: &str) -> Option<&'static str> {
++    let _ = h.state_mut().run(id, json!({}));
++    h.run_steps(4);
++    h.state().dialog.as_ref().map(Dialog::name)
++}
++
++#[test]
++fn every_window_opens_from_its_command_and_draws() {
++    let mut h = window();
++    let task = h.state_mut().execute("tasks.new", json!({"title": "Pay rent"})).unwrap()["id"].clone();
++    h.state_mut().execute("tasks.select", json!({"id": task})).unwrap();
++    for (id, name) in [
++        ("view.notes", "notes"),
++        ("quickSteps.manage", "quickSteps"),
++        ("quickSteps.new", "quickStep"),
++        ("people.newGroup", "contactGroup"),
++        ("tasks.recurrence", "repeatTask"),
++        ("folder.newSearchFolder", "searchFolder"),
++    ] {
++        assert_eq!(open(&mut h, id), Some(name));
++        h.state_mut().set_dialog(None);
++    }
++    assert_eq!(open(&mut h, "insert.emoji"), None, "nothing is being written");
++    h.state_mut().run("mail.new", json!({})).unwrap();
++    h.run_steps(3);
++    for (id, name) in [("insert.emoji", "emoji"), ("insert.table", "table"), ("insert.quickParts", "savedText")] {
++        assert_eq!(open(&mut h, id), Some(name));
++        h.state_mut().set_dialog(None);
++    }
++}
++
++#[test]
++fn a_group_is_edited_in_its_own_window() {
++    let mut h = window();
++    h.state_mut().execute("people.newGroup", json!({"name": "Team", "members": "ann@example.org"})).unwrap();
++    h.run_steps(3);
++    assert_eq!(open(&mut h, "people.edit"), Some("editContactGroup"));
++}
++
++#[test]
++fn a_note_is_kept_when_its_window_closes_and_an_empty_one_is_not() {
++    let mut h = window();
++    let had = h.state().session.mailbox.notes.len();
++    open(&mut h, "view.notes");
++    h.get_by_label("New Note").click();
++    h.run_steps(3);
++    assert_eq!(h.state().session.mailbox.notes.len(), had + 1);
++    h.event(egui::Event::Text("Call the bank".into()));
++    h.run_steps(2);
++    h.key_press(egui::Key::Escape);
++    h.run_steps(3);
++    assert!(h.state().dialog.is_none());
++    assert!(h.state().session.mailbox.notes.values().any(|n| n.text == "Call the bank"));
++    open(&mut h, "view.notes");
++    h.get_by_label("New Note").click();
++    h.run_steps(3);
++    h.key_press(egui::Key::Escape);
++    h.run_steps(3);
++    assert_eq!(h.state().session.mailbox.notes.len(), had + 1);
++}
++
++#[test]
++fn a_quick_step_opens_the_forward_it_writes() {
++    let mut h = window();
++    let step = h.state_mut().execute("quickSteps.new", json!({"name": "To boss", "actions": [{"do": "markRead"}, {"do": "forward", "to": "boss@example.org"}]})).unwrap();
++    let id = h.state().session.mailbox.messages.values().find(|m| !m.draft && !m.read).map(|m| m.id).unwrap();
++    h.state_mut().run("mail.select", json!({"id": id})).unwrap();
++    super::run_step(h.state_mut(), step["id"].as_u64().unwrap());
++    h.run_steps(3);
++    let app = h.state();
++    assert_eq!(app.session.compose.as_ref().map(|c| c.to.clone()).as_deref(), Some("boss@example.org"));
++    assert!(app.session.mailbox.message(id).unwrap().read);
++}
 diff --git a/crates/ui-egui/src/files.rs b/crates/ui-egui/src/files.rs
 index e59b03030..8d3281739 100644
 --- a/crates/ui-egui/src/files.rs
@@ -520,10 +2998,18 @@ index e59b03030..8d3281739 100644
  fn is_mail_file(path: &str) -> bool {
      use mailcraft_engine::io::Format;
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index f7168fbed..95b71306e 100644
+index f7168fbed..ec6b095b7 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -3549,6 +3549,13 @@ impl MailApp {
+@@ -165,6 +165,7 @@ pub mod encryption;
+ #[cfg(test)]
+ mod encryption_tests;
+ pub mod ews_calendar;
++mod everyday;
+ mod ews_folder_look;
+ #[cfg(test)]
+ mod ews_frame_tests;
+@@ -3549,6 +3550,13 @@ impl MailApp {
                  r
              }
          };
@@ -537,6 +3023,107 @@ index f7168fbed..95b71306e 100644
          // View Source pressed by the owner: its window, with what it answered.
          if let (Ok(v), "mail.viewSource" | "mail.details") = (&r, id) {
              self.show_source(v);
+@@ -5761,6 +5769,8 @@ impl MailApp {
+                         // Senders' ids and rows, and the folders listed, are the old mailbox's.
+                         | dialogs::Dialog::MoveItems(_)
+                         | dialogs::Dialog::Senders(_)
++                        // (Its notes, Action Shortcuts and folders are the old mailbox's.)
++                        | dialogs::Dialog::Everyday(_)
+                 )
+             ) {
+                 self.set_dialog(None);
+diff --git a/crates/ui-egui/src/nav.rs b/crates/ui-egui/src/nav.rs
+index 441b37971..cc4a3252b 100644
+--- a/crates/ui-egui/src/nav.rs
++++ b/crates/ui-egui/src/nav.rs
+@@ -106,8 +106,18 @@ pub fn module_bar(app: &mut MailApp, ui: &mut Ui) {
+                 let _ = app.run(id, json!({}));
+             }
+         }
+-        // What a .pst file's notes and journal entries will be read in: kept, with no view yet.
+-        for (icon, name) in [("notes", tl!("Notes")), ("journal", tl!("Journal"))] {
++        // Notes, in a window over the module in view.
++        let (r, resp) = ui.allocate_exact_size(vec2(RAIL_W, RAIL_PITCH), Sense::click());
++        app.hit.add("moduleNotes", 0, r);
++        if resp.hovered() {
++            ui.painter().rect_filled(r.shrink(6.0), 4.0, if resp.is_pointer_button_down_on() { t.pressed } else { t.hover });
++        }
++        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(24.0, 24.0)), "notes", t.icon, t.icon);
++        if crate::widgets::tip(resp, tl!("Notes").to_string()).clicked() {
++            let _ = app.run("view.notes", json!({}));
++        }
++        // What a .pst file's journal entries will be read in: kept, with no view yet.
++        for (icon, name) in [("journal", tl!("Journal"))] {
+             let (r, resp) = ui.allocate_exact_size(vec2(RAIL_W, RAIL_PITCH), Sense::hover());
+             let ink = t.icon.linear_multiply(0.45);
+             icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(24.0, 24.0)), icon, ink, ink);
+diff --git a/crates/ui-egui/src/people_view.rs b/crates/ui-egui/src/people_view.rs
+index 64b8c3f62..f8d90bc42 100644
+--- a/crates/ui-egui/src/people_view.rs
++++ b/crates/ui-egui/src/people_view.rs
+@@ -368,6 +368,9 @@ fn shown_name(c: &Contact) -> String {
+ 
+ /// The second line of a row: company · e-mail, without repeating what the name already says.
+ fn subtitle(c: &Contact) -> String {
++    if c.is_group() {
++        return role_line(c);
++    }
+     let name = c.name();
+     let company = c.company.trim();
+     let email = c.primary_email().map(str::trim).unwrap_or("");
+@@ -395,6 +398,9 @@ fn recipient(c: &Contact, email: &str) -> String {
+ 
+ /// Title · company · department, skipping the empty ones and a company that is already the name.
+ fn role_line(c: &Contact) -> String {
++    if c.is_group() {
++        return if c.members.len() == 1 { "Contact group, 1 person".to_string() } else { format!("Contact group, {} people", c.members.len()) };
++    }
+     let name = c.name();
+     let company = Some(c.company.trim()).filter(|company| !company.eq_ignore_ascii_case(name.trim())).unwrap_or("");
+     let parts: Vec<&str> = [c.title.trim(), company, c.department.trim()].into_iter().filter(|p| !p.is_empty()).collect();
+@@ -663,7 +669,7 @@ fn contact_row(app: &mut MailApp, ui: &mut Ui, id: Id, copy: u16, rect: Rect, la
+         app.people_picked.clear();
+         let _ = app.execute("people.select", json!({"id": id}));
+     }
+-    let (favorite, has_email) = (c.favorite, c.address().is_some());
++    let (favorite, has_email) = (c.favorite, c.address().is_some() || c.is_group());
+     let several = picked && app.people_picked.len() >= 2;
+     resp.context_menu(|ui| {
+         ui.set_min_width(200.0);
+@@ -744,6 +750,14 @@ fn card(app: &mut MailApp, ui: &mut Ui, total: usize) {
+             ui.add_space(12.0);
+             card_actions(app, ui, &c);
+             card_kept_in(app, ui, &c);
++            if c.is_group() {
++                section(ui, "People in this group");
++                for m in c.members.iter().take(200) {
++                    if field(ui, "mail", &one_line(&m.full(), 200), "", true).clicked() {
++                        let _ = app.run("mail.new", json!({"to": m.full()}));
++                    }
++                }
++            }
+             card_contact(app, ui, &c);
+             card_places(app, ui, &c);
+             card_birthday(app, ui, &c);
+@@ -830,7 +844,7 @@ fn card_actions(app: &mut MailApp, ui: &mut Ui, c: &Contact) {
+     let id = c.id;
+     ui.horizontal(|ui| {
+         ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+-        if c.address().is_some() && widgets::primary_button(ui, tl!("Email"), true).clicked() {
++        if (c.address().is_some() || c.is_group()) && widgets::primary_button(ui, tl!("Email"), true).clicked() {
+             let _ = app.run("people.email", json!({"id": id}));
+         }
+         // The card shows the selected contact, so Edit opens its form. Edit and Delete are off for
+@@ -842,7 +856,8 @@ fn card_actions(app: &mut MailApp, ui: &mut Ui, c: &Contact) {
+         if widgets::icon_text_button(ui, if c.favorite { "starOn" } else { "star" }, tl!("Favorite"), true).on_hover_text(tip).clicked() {
+             let _ = app.run("people.favorite", json!({"id": id}));
+         }
+-        if widgets::icon_text_button(ui, "move", tl!("Move…"), app.enabled("people.moveToFolder"))
++        if !c.is_group()
++            && widgets::icon_text_button(ui, "move", tl!("Move…"), app.enabled("people.moveToFolder"))
+             .on_hover_text(tl!("Move to Contacts Folder…"))
+             .clicked()
+         {
 diff --git a/crates/ui-egui/src/product_names_tests.rs b/crates/ui-egui/src/product_names_tests.rs
 index 9e27879c4..d63314334 100644
 --- a/crates/ui-egui/src/product_names_tests.rs
@@ -550,6 +3137,19 @@ index 9e27879c4..d63314334 100644
              out.push((format!("{module} › {tab}"), vec![(module, json!({})), ("ui.tab", json!({"tab": tab}))]));
          }
      }
+diff --git a/crates/ui-egui/src/recipient_suggest_tests.rs b/crates/ui-egui/src/recipient_suggest_tests.rs
+index f318a2200..38e6f44a2 100644
+--- a/crates/ui-egui/src/recipient_suggest_tests.rs
++++ b/crates/ui-egui/src/recipient_suggest_tests.rs
+@@ -135,7 +135,7 @@ fn a_long_address_keeps_its_row_one_line_high() {
+     use mailcraft_engine::cmd::compose::Suggestion;
+     let long = format!("{}@clients.example", "98de5480".repeat(8));
+     let row_height = |email: &str, name: &str| {
+-        let who = Suggestion { name: name.into(), email: email.into(), contact: false };
++        let who = Suggestion { name: name.into(), email: email.into(), contact: false, members: None };
+         let content = crate::compose::suggestion_row("x".into(), who).content;
+         let mut height = 0.0;
+         let mut h = Harness::builder().with_size(egui::vec2(320.0, 200.0)).build_ui(|ui| {
 diff --git a/crates/ui-egui/src/report_problem.rs b/crates/ui-egui/src/report_problem.rs
 index 2a32d4725..d9be8feaa 100644
 --- a/crates/ui-egui/src/report_problem.rs
@@ -586,7 +3186,7 @@ index 2a32d4725..d9be8feaa 100644
 +    }
 +}
 diff --git a/crates/ui-egui/src/ribbon.rs b/crates/ui-egui/src/ribbon.rs
-index 0b3abc6f1..f697a967d 100644
+index 0b3abc6f1..0ab715b68 100644
 --- a/crates/ui-egui/src/ribbon.rs
 +++ b/crates/ui-egui/src/ribbon.rs
 @@ -134,7 +134,7 @@ impl From<Mode> for String {
@@ -598,16 +3198,17 @@ index 0b3abc6f1..f697a967d 100644
      if crate::windows::compose_window::pane_compose(app).is_some() {
          tabs.splice(1..1, ["Message", "Insert", "Options", "Format Text", "Review"]);
      }
-@@ -190,6 +190,8 @@ pub(crate) enum Menu {
+@@ -190,6 +190,9 @@ pub(crate) enum Menu {
      RecentAttachments,
      OpenCalendar,
      Spelling,
 +    MergeFolder,
 +    AutoCcBcc,
++    QuickSteps,
  }
  
  impl Menu {
-@@ -251,6 +253,8 @@ pub(crate) fn holds_a_field(menu: Menu) -> bool {
+@@ -251,6 +254,8 @@ pub(crate) fn holds_a_field(menu: Menu) -> bool {
          // The folder search: at the top of the first two, and a submenu down in the third.
          Menu::MoveMessages | Menu::MoveFolder => true,
          Menu::Rules => true,
@@ -616,7 +3217,15 @@ index 0b3abc6f1..f697a967d 100644
          // Everything else is items, and every item shuts the menu when it is clicked.
          Menu::NewItems
          | Menu::Highlight
-@@ -542,6 +546,7 @@ pub(crate) fn describe_tab(app: &MailApp, name: &str) -> Tab {
+@@ -280,6 +285,7 @@ pub(crate) fn holds_a_field(menu: Menu) -> bool {
+         | Menu::Junk
+         | Menu::RecentAttachments
+         | Menu::OpenCalendar
++        | Menu::QuickSteps
+         | Menu::Spelling => false,
+     }
+ }
+@@ -542,6 +548,7 @@ pub(crate) fn describe_tab(app: &MailApp, name: &str) -> Tab {
          "Send / Receive" => (send_receive(app), "Send / Receive"),
          "Folder" => (folder(app), "Folder"),
          "View" => (view(app), "View"),
@@ -624,7 +3233,31 @@ index 0b3abc6f1..f697a967d 100644
          "Help" => (help(), "Help"),
          _ => match app.session.view.module {
              Module::Mail => (home_mail(app), "Home mail"),
-@@ -1006,7 +1011,12 @@ fn message(app: &MailApp) -> Tab {
+@@ -630,6 +637,7 @@ fn home_mail(app: &MailApp) -> Tab {
+                 Item::small("newContact", "Add Sender", "Add to Contacts", "people.fromMessage", no()).at(5, 7),
+             ],
+         ),
++        g("Action Shortcuts", vec![Item::big_menu("quickSteps", "complete", "Action\nShortcuts", "Several actions with one click", Menu::QuickSteps).at(1, 3)]),
+         g(
+             "Move",
+             vec![
+@@ -787,6 +795,7 @@ fn home_people(app: &MailApp) -> Tab {
+         "New",
+         vec![
+             Item::big("newContact", "New\nContact", "people.new", no()).at(0, 1),
++            Item::big("people", "New Contact\nGroup", "people.newGroup", no()).at(0, 3),
+             Item::big_menu("newItems", "plus", "New\nItems", "New Items", Menu::NewItems).under("people.new"),
+         ],
+     );
+@@ -867,6 +876,7 @@ fn home_tasks(app: &MailApp) -> Tab {
+             vec![
+                 Item::big("complete", "Mark\nComplete", "tasks.complete", no()).checked(done).at(2, 2),
+                 Item::big("edit", "Edit\nTask", "tasks.edit", no()).at(2, 3),
++                Item::big("sync", "Repeat", "tasks.recurrence", no()).at(2, 3),
+                 Item::big("mail", "Send Status\nReport", "tasks.statusReport", no()).at(2, 4),
+             ],
+         ),
+@@ -1006,7 +1016,12 @@ fn message(app: &MailApp) -> Tab {
      let look = look_now(app);
      let painting = app.session.doc().is_some_and(|(b, _)| b.painter().is_some());
      Tab::of(vec![
@@ -638,7 +3271,49 @@ index 0b3abc6f1..f697a967d 100644
          g(
              "Clipboard",
              vec![
-@@ -1446,20 +1456,84 @@ fn view_of_any(app: &MailApp) -> Tab {
+@@ -1231,7 +1246,7 @@ fn insert() -> Tab {
+                 Item::big_menu("signature", "signature", "Signature", "Signature", Menu::Signature).at(0, 3),
+             ],
+         ),
+-        g("Tables", vec![Item::pending("insert.table", "Table", 1)]),
++        g("Tables", vec![Item::big("month", "Table", "insert.table", no()).at(1, 3)]),
+         g(
+             "Illustrations",
+             vec![
+@@ -1249,7 +1264,7 @@ fn insert() -> Tab {
+             "Text",
+             vec![
+                 Item::pending("insert.textBox", "Text Box", 4),
+-                Item::pending("insert.quickParts", "Saved Text", 4),
++                Item::big("edit", "Saved\nText", "insert.quickParts", no()).at(4, 3),
+                 Item::pending("insert.textEffects", "Text Effects", 4),
+                 Item::pending("insert.dropCap", "Drop Cap", 4),
+                 Item::big("dateTime", "Date &\nTime", "insert.dateTime", no()).at(4, 3),
+@@ -1262,7 +1277,7 @@ fn insert() -> Tab {
+                 Item::pending("insert.equation", "Equation", 5),
+                 Item::big("symbol", "Symbol", "insert.symbol", no()).at(5, 4),
+                 Item::pending("insert.rule", "Horizontal Line", 5),
+-                Item::pending("insert.emoji", "Emoji", 5),
++                Item::big("react", "Emoji", "insert.emoji", no()).at(5, 3),
+             ],
+         ),
+     ])
+@@ -1332,7 +1347,13 @@ fn folder(app: &MailApp) -> Tab {
+     // (As the folder pane lists it: by Outlook's own list where an account has one.)
+     let favorite = mailcraft_engine::cmd::folder::favorites(&app.session).contains(&app.session.view.folder);
+     Tab::of(vec![
+-        g("New", vec![Item::big("folderNew", "New\nFolder", "folder.new", no()).at(0, 1)]),
++        g(
++            "New",
++            vec![
++                Item::big("folderNew", "New\nFolder", "folder.new", no()).at(0, 1),
++                Item::big("search", "New Search\nFolder", "folder.newSearchFolder", no()).at(0, 2),
++            ],
++        ),
+         g(
+             "Actions",
+             vec![
+@@ -1446,20 +1467,84 @@ fn view_of_any(app: &MailApp) -> Tab {
      ])
  }
  
@@ -729,7 +3404,25 @@ index 0b3abc6f1..f697a967d 100644
              ],
          )],
          note: tl!(
-@@ -2143,6 +2217,40 @@ pub(crate) fn menu_contents(ui: &mut Ui, app: &mut MailApp, menu: Menu) {
+@@ -1896,7 +1981,9 @@ fn new_items(ui: &mut Ui, app: &mut MailApp) {
+     mi(ui, app, "Appointment", "calendar.new", json!({}));
+     mi(ui, app, "Meeting", "calendar.newMeeting", json!({}));
+     mi(ui, app, "Contact", "people.new", json!({}));
++    mi(ui, app, "Contact Group", "people.newGroup", json!({}));
+     mi(ui, app, "Task", "tasks.new", json!({}));
++    mi(ui, app, "Notes…", "view.notes", json!({}));
+     ui.separator();
+     mi(ui, app, "Folder…", "folder.new", json!({}));
+ }
+@@ -1984,6 +2071,7 @@ pub(crate) fn junk_menu(ui: &mut Ui, app: &mut MailApp) {
+ pub(crate) fn menu_contents(ui: &mut Ui, app: &mut MailApp, menu: Menu) {
+     match menu {
+         Menu::Spelling => crate::spelling::review(ui, app),
++        Menu::QuickSteps => crate::everyday::steps_menu(ui, app),
+         Menu::RecentAttachments => crate::recent_attachments::contents(ui, app),
+         Menu::NewItems => new_items(ui, app),
+         Menu::MoveMessages => {
+@@ -2143,6 +2231,40 @@ pub(crate) fn menu_contents(ui: &mut Ui, app: &mut MailApp, menu: Menu) {
                  let _ = app.run("ui.backstage", json!({"value": true, "page": "signatures"}));
              }
          }
@@ -783,6 +3476,39 @@ index 067dbc3a8..1a483bc01 100644
              out.push((format!("{module} › {tab}"), vec![(module, json!({})), ("ui.tab", json!({"tab": tab}))]));
          }
      }
+diff --git a/crates/ui-egui/src/ribbon/tests.rs b/crates/ui-egui/src/ribbon/tests.rs
+index 6498b89cd..16453cc2e 100644
+--- a/crates/ui-egui/src/ribbon/tests.rs
++++ b/crates/ui-egui/src/ribbon/tests.rs
+@@ -180,6 +180,7 @@ fn the_mail_row_is_in_order() {
+             "mail.new",
+             "mail.delete",
+             "mail.archive",
++            "quickSteps",
+             "moveMessages",
+             "mail.reply",
+             "mail.replyAll",
+@@ -188,11 +189,10 @@ fn the_mail_row_is_in_order() {
+             "categorize",
+             "followUp",
+             "rules",
+-            "filter"
+         ]
+     );
+     let sections: Vec<u8> = buttons.iter().take(12).map(|b| b.item.section).collect();
+-    assert_eq!(sections, [0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4]);
++    assert_eq!(sections, [0, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4]);
+     let button = |key: &str| buttons.iter().find(|b| b.item.key == key).unwrap();
+     // New Email and Delete run their command and open a menu; Move only opens one; Archive only runs.
+     assert!(button("mail.new").is_split() && button("mail.new").drops.iter().map(|d| d.key).eq(["newItems"]));
+@@ -656,6 +656,7 @@ fn the_classic_layout_sets_every_control_in_its_group() {
+             ("New", vec!["New\nEmail", "New\nItems"]),
+             ("Delete", vec!["Delete", "Archive", "Junk", "Delete Permanently"]),
+             ("Respond", vec!["Reply", "Reply\nAll", "Forward", "Forward as Attachment", "Reply and Delete", "View Source", "Meeting", "Add Sender"]),
++            ("Action Shortcuts", vec!["Action\nShortcuts"]),
+             ("Move", vec!["Move", "Rules", "Resend Message"]),
+             ("Tags", vec!["Unread/\nRead", "Categorize", "Follow\nUp", "Pin"]),
+             ("Find", vec!["Filter\nEmail", "Related", "From Sender"]),
 diff --git a/crates/ui-egui/src/send_receive.rs b/crates/ui-egui/src/send_receive.rs
 index 193f5a0af..7d4f84312 100644
 --- a/crates/ui-egui/src/send_receive.rs
@@ -812,8 +3538,40 @@ index 989df0faf..31a9b1f54 100644
  fn help_answers_the_projects_pages_and_feedback_opens_report_a_problem() {
      let (mut a, _, _) = window();
      let help = a.run("help.help", json!({})).unwrap();
+diff --git a/crates/ui-egui/src/tasks_view.rs b/crates/ui-egui/src/tasks_view.rs
+index a50d6b0c3..3924466a5 100644
+--- a/crates/ui-egui/src/tasks_view.rs
++++ b/crates/ui-egui/src/tasks_view.rs
+@@ -640,6 +640,9 @@ fn task_row(app: &mut MailApp, ui: &mut Ui, id: Id, copy: u16, rect: Rect, today
+         Importance::Low => marker("lowImportance", t.icon),
+         Importance::Normal => {}
+     }
++    if task.repeat.is_some() {
++        marker("sync", t.text_dim);
++    }
+     if task.message.is_some() {
+         marker("mail", t.text_dim);
+     }
+@@ -689,6 +692,7 @@ fn task_menu(app: &mut MailApp, ui: &mut Ui, id: Id, done: bool, importance: Imp
+     ui.set_min_width(200.0);
+     mi(ui, app, if done { "Mark Incomplete" } else { "Mark Complete" }, "tasks.complete", json!({"id": id}));
+     mi(ui, app, "Edit", "tasks.edit", json!({}));
++    mi(ui, app, "Repeat…", "tasks.recurrence", json!({}));
+     ui.separator();
+     ui.menu_button(tl!("Due"), |ui| {
+         for (label, due) in due_choices(today) {
+@@ -909,6 +913,9 @@ fn details(app: &mut MailApp, ui: &mut Ui, task: &Task) {
+                 t.text_dim
+             };
+             detail(ui, label_w, "today", tl!("Due"), date(task.due).as_deref().unwrap_or(none), due_color);
++            if let Some(r) = &task.repeat {
++                detail(ui, label_w, "sync", "Repeats", &crate::everyday::repeat_text(r), t.text);
++            }
+             let importance_icon = match task.importance {
+                 Importance::High => "highImportance",
+                 Importance::Normal => "minus",
 diff --git a/crates/ui-egui/src/tests.rs b/crates/ui-egui/src/tests.rs
-index 8f159da81..4afc07813 100644
+index 8f159da81..8e09dedf6 100644
 --- a/crates/ui-egui/src/tests.rs
 +++ b/crates/ui-egui/src/tests.rs
 @@ -478,6 +478,7 @@ fn everything_lays_out_without_panicking() {
@@ -832,3 +3590,25 @@ index 8f159da81..4afc07813 100644
  fn about_thanks_the_testers() {
      use egui_kittest::kittest::Queryable as _;
      for params in [json!({"name": "testers"}), json!({"name": "about", "tab": "testers"})] {
+@@ -1710,7 +1712,7 @@ fn recipients_are_suggested_as_they_are_typed() {
+     use mailcraft_engine::cmd::compose::{Suggestion, suggest};
+ 
+     // The pieces: what takes the place of the name being typed.
+-    let who = |name: &str, email: &str| Suggestion { name: name.into(), email: email.into(), contact: true };
++    let who = |name: &str, email: &str| Suggestion { name: name.into(), email: email.into(), contact: true, members: None };
+     assert_eq!(completed(true, &who("Priya Nair", "priya@lumen.example")), "Priya Nair <priya@lumen.example>; ");
+     assert_eq!(completed(false, &who("", "x@y.example")), " x@y.example; ");
+     assert_eq!(completed(true, &who("Nair, Priya", "priya@lumen.example")), "\"Nair, Priya\" <priya@lumen.example>; ");
+diff --git a/crates/ui-egui/src/writing_tools_tests.rs b/crates/ui-egui/src/writing_tools_tests.rs
+index f072374f2..c27da3c8b 100644
+--- a/crates/ui-egui/src/writing_tools_tests.rs
++++ b/crates/ui-egui/src/writing_tools_tests.rs
+@@ -103,7 +103,7 @@ fn ctrl_shift_g_counts_the_words() {
+ #[test]
+ fn the_rest_of_insert_and_review_is_pending() {
+     let mut app = writing();
+-    let tabs: [(&str, &[&str]); 2] = [("Insert", &["Table", "Diagram", "Saved Text", "Chart"]), ("Review", &["Thesaurus", "Translate", "Language"])];
++    let tabs: [(&str, &[&str]); 2] = [("Insert", &["Bookmark", "Diagram", "Horizontal Line", "Chart"]), ("Review", &["Thesaurus", "Translate", "Language"])];
+     for (tab, pending) in tabs {
+         app.execute("ui.tab", json!({"tab": tab})).unwrap();
+         let described = crate::ribbon::describe(&app);

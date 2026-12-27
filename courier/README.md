@@ -6,9 +6,11 @@ mail files. Unlike the apps in `offline/`, it uses the internet to send and rece
 - **Accounts:** Gmail, Exchange servers and any IMAP/SMTP server; Microsoft 365 once Talio is registered (below).
 - **Files:** Outlook `.pst` (with or without a password), `.mbox`, `.eml`, `.ics` and `.vcf`. Use Open With, drop the file on the window,
   or File › Open & Export. A `.pst` is read and never changed; Courier can't make one.
+- **Ours, beyond MailCraft:** the Texta tab, contact groups, repeating tasks, Action Shortcuts (Outlook's Quick Steps), saved text, emoji,
+  new tables, search folders and Notes. These are kept in the mailbox on this computer and don't go to a mail server.
 - **Mail stays on the computer**, in `~/Library/Application Support/Courier` or `%APPDATA%\Courier`; passwords are in the system's keychain.
 
-It is built from MailCraft (MIT or Apache-2.0) at the commit in `courier.json`. `courier.patch` has our changes (Texta, opening .pst
+It is built from MailCraft (MIT or Apache-2.0) at the commit in `courier.json`. `courier.patch` has our changes (the above, opening .pst
 files directly, no self-update); `prepare.py` gives it its own name and icon and removes the makers' logos, as their terms ask.
 
 ```
