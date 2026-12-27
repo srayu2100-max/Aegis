@@ -1,15 +1,36 @@
 # The offline apps
 
 Quill, Sumbook, Stage, PDF, Blueprint and Netprint, each as its own app with its own name, icon and
-installer. No sign-in and no internet: the apps can't make a connection at all (`main.js`). OCRX, Courier, Paperless,
-email, AI and editing together are not in them.
+installer. No sign-in and no internet are needed. The apps' own pages can't make a connection at all; only the Talio window
+can, and only to Talio (`main.js`).
+
+**They work together** (since 1.2.0). A file made in one app opens in the right other one (Quill › PDF › Open in PDF, Protect,
+Make it Smaller, Sign Myself), and the **Apps** menu starts any of them. An app that isn't installed is offered, and the
+computer's own program opens the file meanwhile.
+
+**Paperless and email.** Sign Myself works on the computer, in PDF. Get Signatures, Send to Approve, File in Paperless, My
+Requests, Email as PDF and Sumbook's Send Emails open **Talio in a window of its own**: the person signs in there as always,
+and the document is already in place (`talio-preload.js`; Talio-Enterprise-Suite `src/aegis/Link.tsx`). They check and press
+send themselves. When Talio can't take it (no internet, an older Talio), the PDF waits in **Documents › Aegis › Paperless**
+and the browser opens. The window names itself `AegisApps/<version>`, which Talio's "only in Horizon Browser" rule lets in
+(`app/gate.js`). Courier, AI and editing together are still in Talio only.
+
+**Reading scans (OCRX)** is in PDF, with all its languages (`talio/ocr`), and works without internet.
 
 Before 1.1.0 they were called WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft (`was` in
 `apps.json`). The app ids, settings folders and file marks keep those names, so an update takes the old app's place.
 
-Files are saved on the computer, in **Documents › Aegis**, in a folder the person chooses, or back where the file was
-opened from. Unsaved work is kept inside the app every 2 minutes and offered back after a crash (Word, Excel and
-PowerPoint files).
+Files are saved on the computer: in **Documents › Aegis**, in any folder the person chooses, or back where the file was
+opened from.
+
+**AutoSave** is on in every app (File › AutoSave turns it off, for all of them). About 10 seconds after a change, and when the
+window is left or closed, the file itself is saved, for every document open in the window. A document that has no file yet
+is kept inside the app and offered back after a crash. Before an app first writes over a file, the file as it was is kept
+(File › Show Earlier Versions, the last 60). A Visio drawing made elsewhere is only written over after the person saves it.
+
+**Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
+font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
+cell in its own font and keeps the font's name in the file.
 
 | File | What it is |
 |---|---|
@@ -17,7 +38,7 @@ PowerPoint files).
 | `main.js`, `preload.js` | The app window, files, and unsaved-changes question |
 | `src/` | Stand-ins for the Talio parts that need the internet |
 | `editor/` | The editor screens, built from Talio-Enterprise-Suite by `build-editor.mjs`. Don't edit by hand |
-| `engines/` | The apps' engines under their new names, with their licence files (which must stay), and the shared fonts and libraries. The offline apps use nothing from `talio/` |
+| `engines/` | The apps' engines under their new names, with their licence files (which must stay), and the shared fonts and libraries. From `talio/` the offline apps use only `talio/ocr`, in PDF |
 | `icons/` | The icons (`make.py` draws them) |
 | `build.mjs`, `installer.nsi` | Make the downloads, into `dist-offline/` |
 
