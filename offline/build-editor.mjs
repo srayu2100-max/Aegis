@@ -90,6 +90,7 @@ const EDIT = [
         if (at === null) { setNote("Not saved."); cancelHook(); return; } if (at) origin.current = ({ kind: "docs", folder: at.folder, name: "", fresh: true } as any);
         const name = at ? \`\${at.name}.pdf\` : pre ? \`\${String(pre.name).replace(/\\.pdf$/i, "")}.pdf\` : String(m.name || "document"),`],
   ["pdf/CraftHost.tsx", `setNote(msg); dropDraft(dk); if (leaving.current)`, `unsaved.current = false; setDirty(engDirty.current); setNote(msg); nameIt({ name: file.name, folder: og.folder || "" }, m.name || ""); if (leaving.current)`],
+  ["pdf/CraftHost.tsx", `takeOrigin(origin.current); try { const g = k === "grid"`, `takeOrigin(origin.current); if (k === "word" || k === "deck") await (window as any).__fontsFirst(o.buf); try { const g = k === "grid"`],
   ["pdf/CraftHost.tsx", `if (!(o && o.buf) && k !== "pdf") (tab`, `if (!(o && o.buf)) (tab`],
   ["pdf/CraftHost.tsx", `if (k === "pdf") return; const t = setInterval(async () => { if (!dirtyRef.current`, `if (S.offlineApp) return; const t = setInterval(async () => { if (!dirtyRef.current`],
   ["pdf/CraftHost.tsx", `tab.api.discard = () => { dropDraft(dk); };`, `tab.api.discard = () => { dropDraft(dk); dropAll.current(); }; tab.api.more = () => moreRef.current(); tab.api.auto = (force) => autoSaveRef.current(force);`],

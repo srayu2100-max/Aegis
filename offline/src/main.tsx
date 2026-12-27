@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import "@talio/index.css"; import "@talio/legacy.css"; import "@talio/legacy-fix.css";
 // @ts-ignore
 import { S, bump, useLive } from "@talio/lib/live"; import { hardenRuntime } from "@talio/lib/harden";
-import { db } from "./db"; import { picked, placeAt } from "./store";
+import { db } from "./db"; import { picked, placeAt } from "./store"; import { fontsFor } from "./fonts";
 const A = (window as any).aegis, k = new URLSearchParams(location.search).get("app") || "word";
 const W = window as any, info = await A.info(); W.__pc = info.computer; // "PC" or "Mac"
 // A short message over the page, for what happens outside it (another app opened, Paperless, email).
@@ -44,7 +44,14 @@ const DEF = { word: "Document1.docx", grid: "Book1.xlsx", deck: "Presentation1.p
   let more = false; const look = async () => { if (!tab.api.more) return; const m = await tab.api.more(); more = m.others || m.kept; };
   const isDirty = () => !!(tab.dirty || recovered || more), touched = () => { lastInput = Date.now(); };
   for (const e of ["keydown", "pointerdown", "wheel"]) window.addEventListener(e, touched, true);
-  const listen = () => { const w = (document.querySelector("#pcFrame") as any)?.contentWindow; if (w && !w.__heard) { try { for (const e of ["keydown", "pointerdown", "wheel"]) w.addEventListener(e, touched, true); w.__heard = true; } catch (x) {} } };
+  // ---- this computer's fonts, for what the documents use ----
+  const win = () => (document.querySelector("#pcFrame") as any)?.contentWindow, fonts = fontsFor(k, win); W.__fontsFirst = (b) => fonts.first(new Uint8Array(b)).catch(() => {});
+  // ---- the AutoSave switch at the top of Quill and Sumbook: theirs is always off, so ours is drawn in its place ----
+  let sw: any = null; const swLook = async () => { if (k !== "word" && k !== "grid") return; const w = win(), a = w && w[k === "word" ? "wordcraft" : "gridcraft"]; let n: any = null;
+    try { const u = a && await a.uiInspect({}), v = u && u.view; if (u) { if (k === "word" && u.canvasRect && !v.fullScreen && !v.fullScreenView && !v.readMode && !u.dialog) n = { dark: !!v.darkMode }; if (k === "grid" && !u.backstage && !u.dialog && u.ui && (u.ui.interfaceScale || 100) === 100) n = { dark: !!u.ui.dark }; } } catch (e) {}
+    if (JSON.stringify(n) !== JSON.stringify(sw)) { sw = n; bump(); } };
+  const listen = () => { const w = (document.querySelector("#pcFrame") as any)?.contentWindow; if (w && !w.__heard) { try { for (const e of ["keydown", "pointerdown", "wheel"]) w.addEventListener(e, touched, true); w.__heard = true; for (const e of ["pointerup", "keyup"]) w.addEventListener(e, () => { setTimeout(swLook, 60); setTimeout(swLook, 300); }, true);
+      for (const e of ["input", "compositionend", "paste"]) w.addEventListener(e, (x: any) => fonts.need(String(x.data || (x.clipboardData && x.clipboardData.getData("text/plain")) || "")), true); setInterval(() => { if (Date.now() - lastInput > 1200) fonts.look(); }, 4000); setInterval(() => { const idle = () => Date.now() - lastInput > 2500 && !busy; if (idle()) fonts.more(idle); }, 700); } catch (x) {} } };
   const keepDrawing = async () => { if (!drawing) return; if (!isDirty()) { if (stored) { stored = ""; await db.doc(KEPT + id).delete(); } return; }
     if (!latest) return; const j = JSON.stringify(latest.d); if (j === stored) return; stored = j; await db.doc(KEPT + id).set({ name: latest.name, at: new Date().toISOString(), json: j }); };
   const mine = () => tab.origin && !tab.origin.fresh && tab.src && String(tab.src).toLowerCase() === String(tab.name).toLowerCase();
@@ -54,9 +61,9 @@ const DEF = { word: "Document1.docx", grid: "Book1.xlsx", deck: "Presentation1.p
       else { await keepDrawing(); if (mine() && tab.api.save) { document.body.classList.add("autosaving"); try { await Promise.race([new Promise<void>((res) => { tab.api.onSaved = res; tab.api.onCancel = res; tab.api.save(); }), new Promise((res) => setTimeout(res, 20000))]); await new Promise(z => setTimeout(z, 80)); ok = !tab.dirty; } finally { tab.api.onSaved = tab.api.onCancel = null; setTimeout(() => { (document.querySelector("#dcNote button[aria-label],#ncNote button[aria-label]") as HTMLElement | null)?.click(); document.body.classList.remove("autosaving"); }, 400); } } }
       if (!drawing) { await new Promise(z => setTimeout(z, 200)); await look(); }
       if (ok) savedAt = new Date().toLocaleTimeString(undefined, { timeStyle: "short" }); return ok && !isDirty(); } catch (e) { return false; } finally { lastSave = Date.now(); busy = null; } })());
-  setInterval(() => { listen(); if (on && isDirty() && Date.now() - lastInput > 1500 && Date.now() - lastSave > GAP) auto(); else if (drawing && !busy) keepDrawing().catch(() => {}); }, 1000);
+  setInterval(() => { listen(); swLook(); if (on && isDirty() && Date.now() - lastInput > 1500 && Date.now() - lastSave > GAP) auto(); else if (drawing && !busy) keepDrawing().catch(() => {}); }, 1000);
   setInterval(() => { if (!busy && Date.now() - lastInput > 1200) look().catch(() => {}); }, 2000);
-  A.on("autosave", (x) => { on = !!x; }); A.on("autosave-now", () => { if (on && Date.now() - lastSave > 1500) auto(); });
+  A.on("autosave", (x) => { on = !!x; bump(); }); A.on("autosave-now", () => { if (on && Date.now() - lastSave > 1500) auto(); });
   A.on("check", async () => { try { if (!drawing) await look(); } catch (e) {} A.flushed(!isDirty()); });
   A.on("flush", async () => { if (busy) await busy; A.flushed(await auto(true)); });
   // Drawings left by a window that closed by itself.
@@ -71,7 +78,7 @@ const DEF = { word: "Document1.docx", grid: "Book1.xlsx", deck: "Presentation1.p
   // A message goes by itself: after 5 seconds, longer for a long one; "Making…" and "Reading…" stay until the work is done.
   let said = "", since = 0; setInterval(() => { const n = document.querySelector("#pcNote,#dcNote,#ncNote") as HTMLElement | null, t = n ? n.innerText : ""; if (t !== said) { said = t; since = Date.now(); return; }
     if (n && !/…\s*$/.test(t.trim()) && !n.matches(":hover") && Date.now() - since > 5000 + t.length * 30) { const b = n.querySelector("button[aria-label]") as HTMLElement | null; if (b) b.click(); } }, 400);
-  function Page() { useLive(); return <><Suspense fallback={null}><Screen key={round} k={k} tab={tab} />{toast && <div id="agNote" role="status">{toast}<button type="button" aria-label="Close" onClick={() => { toast = ""; bump(); }}>✕</button></div>}
+  function Page() { useLive(); return <><Suspense fallback={null}><Screen key={round} k={k} tab={tab} />{sw && !S.maker && <button type="button" id="agAuto" role="switch" aria-checked={on} data-app={k} data-dark={sw.dark ? "1" : undefined} title={on ? "AutoSave is on: changes are saved to the file by themselves" : "AutoSave is off"} onClick={() => A.setAutosave(!on)}>AutoSave <i /></button>}{toast && <div id="agNote" role="status">{toast}<button type="button" aria-label="Close" onClick={() => { toast = ""; bump(); }}>✕</button></div>}
     {offer && <div id="agDraft" role="status"><span>Unsaved work from {new Date(offer.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}: <b>{offer.name}</b></span><button type="button" id="agDraftOpen" onClick={takeBack}>Open it</button><button type="button" id="agDraftDrop" onClick={() => { const o = offer; offer = null; db.doc(`draw/${o.id}`).delete(); bump(); }}>Discard</button></div>}{S.maker && <div style={{ position: "fixed", inset: 0, zIndex: 200, background: "#fff" }}><Screen key={S.maker.id} k={S.maker.app} tab={S.maker} />
     <button type="button" id="makerClose" onClick={() => { S.maker = null; bump(); }} style={{ position: "fixed", right: 170, top: 7, zIndex: 210, height: 30, padding: "0 14px", borderRadius: 8, border: "1px solid #CBD5E1", background: "#fff", font: "600 13px system-ui", cursor: "pointer" }}>Back to PDF</button></div>}</Suspense></>; }
   createRoot(document.getElementById("root")!).render(<Page />);

@@ -137,6 +137,7 @@ ipcMain.handle("aegis:save-to", async (e, files) => { const w = of(e), l = (file
 // Where a file picked with an app's own Open button is, so Save puts it back there. preload.js gets the path from Electron
 // for a file the person really picked; the page only sees the folder's label.
 ipcMain.handle("aegis:place", (e, p) => { of(e); if (typeof p !== "string" || !path.isAbsolute(p) || !fs.existsSync(p)) return null; return { name: path.basename(p), folder: labelOf(path.dirname(p)) }; });
+ipcMain.handle("aegis:set-autosave", (e, on) => { of(e); setAutosave(!!on); tickAutosave(); });
 ipcMain.handle("aegis:info", (e) => { of(e); return { autosave: autosave(), computer: COMPUTER }; });
 ipcMain.handle("aegis:pending", async (e) => { const w = of(e), p = w.pending; w.pending = null; return p; });
 ipcMain.handle("aegis:window", (e, f) => { of(e); open(f ? { name: clean(f.name), folder: typeof f.folder === "string" ? f.folder : "", ...(typeof f.folder === "string" ? {} : { fresh: true }), ...(f.pack ? { pack: true } : {}), bytes: bytesOf(f.bytes) } : null); });
@@ -236,7 +237,8 @@ function menu() {
   ]));
 }
 
-app.on("browser-window-focus", () => { const m = Menu.getApplicationMenu(), f = m && m.items.flatMap(i => i.submenu ? i.submenu.items : []).find(i => i.label === "AutoSave"), on = autosave(); if (f && f.checked !== on) { f.checked = on; for (const w of wins.values()) w.win.webContents.send("aegis:autosave", on); } });
+const tickAutosave = () => { const m = Menu.getApplicationMenu(), f = m && m.items.flatMap(i => i.submenu ? i.submenu.items : []).find(i => i.label === "AutoSave"), on = autosave(); if (f && f.checked !== on) { f.checked = on; for (const w of wins.values()) w.win.webContents.send("aegis:autosave", on); } };
+app.on("browser-window-focus", tickAutosave);
 
 let early = [];
 app.on("open-file", (e, file) => { e.preventDefault(); if (app.isReady()) openPath(file); else early.push(file); });
@@ -246,7 +248,7 @@ app.on("before-quit", () => { quitting = true; });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.whenReady().then(async () => {
   protocol.handle("https", serve); protocol.handle("http", () => new Response("", { status: 503 }));
-  const ses = session.defaultSession, OK = ["clipboard-read", "clipboard-sanitized-write", "fullscreen"];
+  const ses = session.defaultSession, OK = ["clipboard-read", "clipboard-sanitized-write", "fullscreen", "local-fonts"]; // local-fonts: the apps draw with this computer's own fonts (Calibri, Leelawadee UI, Phetsarath OT…)
   ses.setPermissionRequestHandler((_, p, done) => done(OK.includes(p))); ses.setPermissionCheckHandler((_, p) => OK.includes(p));
   ses.webRequest.onBeforeRequest({ urls: ["ws://*/*", "wss://*/*", "ftp://*/*"] }, (_, done) => done({ cancel: true }));
   if (process.platform !== "darwin") ses.setSpellCheckerEnabled(false);
