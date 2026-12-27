@@ -28,6 +28,10 @@ window is left or closed, the file itself is saved, for every document open in t
 is kept inside the app and offered back after a crash. Before an app first writes over a file, the file as it was is kept
 (File › Show Earlier Versions, the last 60). A Visio drawing made elsewhere is only written over after the person saves it.
 
+**Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
+font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
+cell in its own font and keeps the font's name in the file.
+
 | File | What it is |
 |---|---|
 | `apps.json` | The apps and their version. Raise `version` for a new release |

@@ -232,13 +232,19 @@ function menu() {
     { role: "editMenu" },
     { label: "Apps", submenu: ME.apps.map(a => a.k === ME.k ? { label: a.name, type: "checkbox", checked: true, enabled: false } : { label: a.name, click: async () => { const w = focused(); if (!await openIn(a.k)) offerApp(a, w ? w.win : undefined); } }) },
     { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }) },
-    { label: "View", submenu: [{ role: "togglefullscreen" }] }, { role: "windowMenu" },
+    { label: "View", submenu: [{ role: "togglefullscreen" }] }, { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { label: "Side by Side", click: () => tile(true) }, { label: "Arrange All", click: () => tile(false) }, ...(mac ? [{ type: "separator" }, { role: "front" }] : [])] },
     { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
   ]));
 }
 
 const tickAutosave = () => { const m = Menu.getApplicationMenu(), f = m && m.items.flatMap(i => i.submenu ? i.submenu.items : []).find(i => i.label === "AutoSave"), on = autosave(); if (f && f.checked !== on) { f.checked = on; for (const w of wins.values()) w.win.webContents.send("aegis:autosave", on); } };
 app.on("browser-window-focus", tickAutosave);
+
+// This app's windows beside each other: the two used last, or all of them.
+function tile(two) {
+  const all = [...wins.values()].map(w => w.win).filter(w => !w.isDestroyed()), f = BrowserWindow.getFocusedWindow(), l = [...(f && all.includes(f) ? [f] : []), ...all.filter(w => w !== f).reverse()].slice(0, two ? 2 : 9); if (l.length < 2) { const w = f || all[0]; return dialog.showMessageBox(...(w ? [w] : []), { type: "info", message: "Open a second document first", detail: "File › New Window or Open… opens one in its own window.", buttons: ["OK"] }); }
+  const a = require("electron").screen.getDisplayMatching(l[0].getBounds()).workArea, cols = l.length <= 3 ? l.length : Math.ceil(Math.sqrt(l.length)), rows = Math.ceil(l.length / cols), cw = Math.floor(a.width / cols), ch = Math.floor(a.height / rows);
+  l.forEach((w, i) => { if (w.isMinimized()) w.restore(); if (w.isMaximized()) w.unmaximize(); w.setMinimumSize(Math.min(800, cw), Math.min(560, ch)); w.setBounds({ x: a.x + (i % cols) * cw, y: a.y + Math.floor(i / cols) * ch, width: cw, height: ch }); w.show(); }); }
 
 let early = [];
 app.on("open-file", (e, file) => { e.preventDefault(); if (app.isReady()) openPath(file); else early.push(file); });
