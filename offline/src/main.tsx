@@ -12,7 +12,7 @@ const W = window as any, info = await A.info(); W.__pc = info.computer; // "PC" 
 let toast = "", toastOff: any = 0; W.__say = (t) => { toast = t; clearTimeout(toastOff); toastOff = setTimeout(() => { toast = ""; bump(); }, 7000 + t.length * 45); bump(); };
 // Where a file picked in Blueprint or Netprint is, so Save puts it back there.
 W.__from = async (f) => { const p = await A.place(f).catch(() => null); return p ? { kind: "docs", folder: p.folder } : null; };
-(window as any).__place = (s) => typeof s === "string" ? s.replace(/Documents › Aegis › (.+?) \(this computer(?: \d+)?\)/g, "$1") : s;
+(window as any).__place = (s) => typeof s === "string" ? s.replace(/Documents › Aegis › (.+?) \(this computer(?: \d+)?\)/g, `$1 on this ${info.computer}`) : s;
 // The screen's own code runs before the page is hardened, as in Talio's single file: a few libraries set themselves up
 // in ways a frozen Object.prototype refuses.
 // @ts-ignore

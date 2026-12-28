@@ -10,17 +10,50 @@ const SWAP = { "pdf/store": "store.ts", "pdf/doctabs": "doctabs.ts", "paperless/
   ...Object.fromEntries(["sbhost", "oneid", "pwreset", "storage", "applicant", "welcome", "hoteldata", "offline", "userprefs"].map(f => [`lib/${f}`, "off.tsx"])) };
 // Small changes to Talio's screens. A change that no longer fits stops the build, so nothing left out can come back unseen.
 const EDIT = [
-  ["pdf/CraftHost.tsx", `placeholder="Folder (empty: My Documents)" />`, `placeholder="Folder (empty: Documents › Aegis)" /><button type="button" id="gcPick" className="h-9 px-3 rounded-lg ring-1 ring-slate-300 dark:ring-slate-600 text-xs font-bold" onClick={async () => { const l = await (window as any).aegis.pickFolder(); if (l !== null) setFolder(l); }}>Choose a folder on this {(globalThis as any).__pc}…</button>`],
-  ["pdf/CraftHost.tsx", `<FolderOpen className="w-4 h-4 text-sky-600" />My Documents</p>`, `<FolderOpen className="w-4 h-4 text-sky-600" />This {(globalThis as any).__pc}{folder ? "" : ": Documents › Aegis"}</p>`],
+  // Nothing is saved without the computer's own Save window (store.ts saveDocAsk, main.js askWhere): the person chooses the folder and
+  // the name for every new file and every PDF. Only Save on a file that has a place goes straight back to it.
+  ["pdf/CraftHost.tsx", `<p className="flex items-center gap-2 font-semibold" id="gcSuitcase"><FolderOpen className="w-4 h-4 text-sky-600" />My Documents</p>`, `<p className="flex items-center gap-2 pt-2" id="gcSuitcase"><FolderOpen className="w-4 h-4 text-sky-600" />On this {(globalThis as any).__pc}: you choose the folder next.</p>`],
+  ["pdf/CraftHost.tsx", `<input id="gcFolder" list="gcFolders" className={inp} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Folder (empty: My Documents)" />`, ``],
+  ["pdf/CraftHost.tsx", `const df = folder.trim().slice(0, 60);`, `let df = folder.trim().slice(0, 60), pk: any = null;
+      if (!quick && !pre && !req.auto) { pk = await (window as any).aegis.pickSave({ name: file.name, folder: df }); if (!pk) { setBusy(false); return; } df = pk.folder; const pn = pk.name + (file.name.match(/\\.[^.]+$/) || [""])[0]; if (pn !== file.name) file = new File([file], pn, { type: file.type }); }`],
+  ["pdf/CraftHost.tsx", `const nm = isOwn ? { name: file.name, replace: true } : await freeName(`, `const nm: any = pk ? { name: file.name, replace: false } : isOwn ? { name: file.name, replace: true } : await freeName(`],
+  ["pdf/CraftHost.tsx", `LAST = { ...LAST, where, folder };\n      const at = \`My Documents\${folder.trim() ? \` › \${folder.trim()}\` : ""}\`;`, `LAST = { ...LAST, where, folder: df };\n      const at = \`My Documents\${df ? \` › \${df}\` : ""}\`;`],
+  ["pdf/CraftHost.tsx", `{ kind: "docs", folder: folder.trim().slice(0, 60), name: file.name }); }`, `{ kind: "docs", folder: df, name: file.name }); }`],
+  ["pdf/CraftHost.tsx", `let kept = file; try { const r = await saveDocAsk(file, { tool: \`\${C.a}\${C.b}\` }); if (r && r.name !== file.name) kept = new File([file], r.name, { type: file.type }); } catch (e) {}\n      setNote(\`\${kept.name} is kept in My Documents.\`);`, `setNote("Choose where to save the PDF."); const og0: any = origin.current || {}, r = await saveDocAsk(file, { folder: og0.fresh ? "" : og0.folder || "" }); if (!r) return setNote("Not saved.");
+      const kept = new File([file], r.name, { type: file.type }); setNote(\`\${r.name} is saved in \${(r as any).at}.\`);`],
+  ["pdf/CraftHost.tsx", `S.craftOpen = { name: kept.name, buf: await kept.arrayBuffer() }; S.craftRun = null;`, `S.craftOpen = { name: kept.name, buf: await kept.arrayBuffer(), from: { kind: "docs", folder: r.folder, name: r.name } }; S.craftRun = null;`],
+  // PDF › Create from Word, Excel or PowerPoint: cancelled, the PDF opens without a place, as a new document.
+  ["pdf/CraftHost.tsx", `let kept = file; try { const r = await saveDocAsk(file, { tool: \`\${C.a}\${C.b}\` }); if (r && r.name !== file.name) kept = new File([file], r.name, { type: file.type }); } catch (e) {}\n        S.craftOpen = { name: kept.name, buf: await kept.arrayBuffer() };`, `const r0 = await saveDocAsk(file), kept = r0 ? new File([file], r0.name, { type: file.type }) : file;\n        S.craftOpen = { name: kept.name, buf: await kept.arrayBuffer(), ...(r0 ? { from: { kind: "docs", folder: r0.folder, name: r0.name } } : {}) } as any;`],
+  ["pdf/OfficeTabs.tsx", `let kept = file; try { const r = await saveDocAsk(file, { tool: appName }); if (r && r.name !== file.name) kept = new File([file], r.name, { type: file.type }); } catch (e) {}\n    setNote(\`\${kept.name} is kept in My Documents.\`);`, `setNote("Choose where to save the PDF."); const r = await saveDocAsk(file, { tool: appName }); if (!r) return setNote("Not saved.");\n    const kept = new File([file], r.name, { type: file.type }); setNote(\`\${r.name} is saved in \${(r as any).at}.\`);`],
+  ["pdf/OfficeTabs.tsx", `const openPdf = async (file: File, run = null) => {`, `const openPdf = async (file: File, run = null, from: any = null) => {`],
+  ["pdf/OfficeTabs.tsx", `S.craftOpen = { name: file.name, buf: await file.arrayBuffer() };`, `S.craftOpen = { name: file.name, buf: await file.arrayBuffer(), ...(from ? { from } : {}) } as any;`],
+  // Exports from the apps' own menus (Export PDF, pictures, Word from a PDF).
+  ["pdf/CraftHost.tsx", `const pre = !m.export && presetRef.current && presetRef.current.name ? presetRef.current : null;`, `if (m.export) { const nm0 = String(m.name || "document"), by0 = new Uint8Array(m.bytes), o0: any = origin.current || {}; setNote("Choose where to save it.");
+          try { const r = await saveExport(new File([by0], nm0, { type: TYPE_OF(nm0) }), o0.fresh ? "" : o0.folder || ""); if (!r) setNote("Not saved."); else { setNote(\`\${r.name} is saved in \${r.at}.\`); setDone(d => ({ files: [...(d ? d.files : []), { name: r.name, bytes: by0, where: r.at, folder: r.folder }], said: "" })); } }
+          catch (x) { setNote(\`\${nm0} couldn't be saved\${x && x.message ? \`: \${x.message}\` : ""}.\`); } exported(); return; }
+        const pre = !m.export && presetRef.current && presetRef.current.name ? presetRef.current : null;`],
+  ["pdf/CraftHost.tsx", `import { saveDoc, saveDocAsk, docNames, loadDoc, useDocs } from "./store";`, `import { saveDoc, saveDocAsk, docNames, loadDoc, useDocs, saveExport } from "./store";`],
+  ["pdf/CraftHost.tsx", `from: { kind: "docs", folder: "", name: f.name, fresh: true } }; openCraft(to); }}`, `from: { kind: "docs", folder: f.folder || "", name: f.name } }; openCraft(to); }}`],
+  ["pdf/CraftHost.tsx", `kept in {done.files[0].where}. Save a copy to this PC or download it now.`, `saved in {done.files[0].where}.`],
+  ["pdf/CraftHost.tsx", "setNote(`Saving ${name} in My Documents…`);", "setNote(`Saving ${name}…`);"],
+  ["pdf/CraftHost.tsx", `catch (err) { try { await download(name, bytes, "application/octet-stream"); setNote(\`\${name} was downloaded (\${(err && err.message) || "My Documents isn't available"}).\`); } catch (e2) { setNote(\`\${name} couldn't be saved.\`); }`, `catch (err) { setNote(\`\${name} couldn't be saved\${err && err.message ? \`: \${err.message}\` : ""}.\`); unsaved.current = true; setDirty(true);`],
+  ["diagram/DiagramCraft.tsx", `{d.folder ? \`My files › \${d.folder}\` : "My files"}`, `{(globalThis as any).__place(d.folder ? \`My files › \${d.folder}\` : "My files")}`],
+  ["pdf/HostTools.tsx", "`${g.name} is saved in My Documents and open in a new tab.` : `${name} is open in a new tab (not saved in My Documents).`", "`${g.name} is saved in ${(kept as any).at} and open in a new tab.` : `${name} is open in a new tab. It isn't saved yet.`"],
+  ["pdf/HostTools.tsx", "onNote(r ? `${r.name} is saved in My Documents.`", "onNote(r ? `${r.name} is saved in ${(r as any).at}.`"],
+  ["pdf/HostTools.tsx", `The result is a new PDF in My Documents; the original stays as it was.`, `The result is a new PDF, saved where you choose; the original stays as it was.`],
+  // Blueprint and Netprint: what is saved without a place of its own (configurations, tables, the Preview's PDF) asks too.
+  ["netcraft/NetCraft.tsx", `d.tool === "NetCraft")`, `true)`],
+  ["diagram/SaveAs.tsx", `if (!own && !(where && where.pc)) { const fd`, `if (!own && !where) { const p = await (window as any).aegis.pickSave({ name: fn }); if (!p) { const e = new Error("Not saved."); e.name = "NotSaved"; throw e; } fn = p.name + (fn.match(/\\.[^.]+$/) || [""])[0]; where = { docs: true, folder: p.folder }; }
+  if (!own && !(where && where.pc)) { const fd`],
+  ["diagram/SaveAs.tsx", `<label className="flex items-center gap-2"><input type="radio" name="saWhere" id="saDocs" checked={where === "docs"} onChange={() => setWhere("docs")} /><Briefcase className="w-3.5 h-3.5" />My Documents</label>`, ``],
   // Save to PC / Save to Mac: the computer's own Save window (main.js).
   ["pdf/CraftHost.tsx", `const w: any = window;\n  try {`, `return (window as any).aegis.saveTo(files.map(f => ({ name: f.name, bytes: new Uint8Array(f.bytes) }))); const w: any = window;\n  try {`],
   ["pdf/CraftHost.tsx", `Save to PC…</button>`, `Save to {(globalThis as any).__pc}…</button>`],
-  ["pdf/CraftHost.tsx", `Save a copy to this PC or download it now.`, `You can also save a copy anywhere on this {(globalThis as any).__pc}.`],
   ["diagram/SaveAs.tsx", `This computer (download)`, `Choose where on this {(globalThis as any).__pc}…`],
   ["diagram/SaveAs.tsx", `useState("docs")`, `useState("pc")`],
   ["diagram/SaveAs.tsx", `await onSave(fmt, safeName(fn), single && !scopes ? "current" : scope, picture && (L.on || fmt === "pdf") ? L : null, where === "pc" ? { pc: true } : null);`, `const at = where === "pc" ? await (window as any).aegis.pickSave({ name: \`\${safeName(fn)}.\${fmt}\` }) : null; if (where === "pc" && !at) { setBusy(false); return; }
       await onSave(fmt, at ? at.name : safeName(fn), single && !scopes ? "current" : scope, picture && (L.on || fmt === "pdf") ? L : null, at ? { docs: true, folder: at.folder } : null);`],
-  ["diagram/SaveAs.tsx", `"It's saved on this computer, in your downloads." : "It's kept in My Documents; Download then saves it to this computer."`, `"You choose the folder and name next." : "It's saved in Documents › Aegis."`],
+  ["diagram/SaveAs.tsx", `"It's saved on this computer, in your downloads." : "It's kept in My Documents; Download then saves it to this computer."`, `"You choose the folder and name next." : ""`],
   ["netcraft/NetCraft.tsx", `A drawing from My Documents or this computer.`, `A drawing on this computer.`],
   // Making a PDF of a Word, Excel or PowerPoint file doesn't close PdfCraft here, so unsaved work is no reason to refuse.
   ["pdf/HostTools.tsx", "if (dirty) { setErr(`PDF closes", "if (dirty && !S.offlineApp) { setErr(`PDF closes"],
@@ -40,7 +73,7 @@ const EDIT = [
   ["pdf/OfficeTabs.tsx", `{ leave(); return sendToPaperless(file,`, `{ setNote(""); return sendToPaperless(file,`],
   ["pdf/OfficeTabs.tsx", `if (a === "pdf.email") { setNote(""); return setMail({ file, to: "", subject: file.name.replace(/\\.pdf$/i, ""), text: "" }); }`, `if (a === "pdf.email") { setNote(""); return (await import("../paperless/handoff") as any).mailPdf(file); }`],
   ["pdf/OfficeTabs.tsx", `leave(); return openPdf(file,`, `setNote(""); return openPdf(file,`],
-  ["pdf/OfficeTabs.tsx", `if (readSet(app).open) { leave(); openPdf(kept); }`, `if (readSet(app).open) { setNote(""); openPdf(kept); }`],
+  ["pdf/OfficeTabs.tsx", `if (readSet(app).open) { leave(); openPdf(kept); }`, `if (readSet(app).open) openPdf(kept, null, { kind: "docs", folder: r.folder, name: r.name });`],
 
   // ---- AutoSave: to the file itself when it has a place, else a copy kept in the app and offered back (main.tsx runs it) ----
   ["pdf/CraftHost.tsx", `const plGrab = useRef(null), toPlRef = useRef(null);`, `const plGrab = useRef(null), toPlRef = useRef(null), autoReq = useRef(null), engDirty = useRef(false), autoAgain = useRef(false), notSaved = useRef(null); notSaved.current = () => { if (!dirtyRef.current && !engDirty.current) return; unsaved.current = true; autoAgain.current = true; setDirty(true); };
@@ -126,13 +159,17 @@ const EDIT = [
   // "saved in My Documents › Desktop (this computer)" is said as "saved in Desktop" (src/main.tsx, __place).
   ...["pdf/CraftHost.tsx", "diagram/DiagramCraft.tsx", "netcraft/NetCraft.tsx"].map(f => [f, `<span>{note}</span>`, `<span>{(globalThis as any).__place(note)}</span>`]),
 ];
+const WORDS = [["Reading My files…", "Looking…"], ["SVG) in My files yet.", "SVG) among your recent files."], ["Save keeps yours as a new file in My Documents.", "Save asks where to keep yours, as a new file."], ["Save keeps it as a new file in My Documents.", "Save asks where to keep it."], ["Save keeps it in My Documents.", "Save asks where to keep it."], ["the file is still in My Documents.", "try again."],
+  ["Make a PDF and keep it in My Documents", "Make a PDF and save it on this computer"], ["Save in My Documents", "Save…"], ["Save to My Documents", "Save…"], ["(.vsdx) in My Documents", "(.vsdx) on this computer"], ["as a table (CSV) in My Documents", "as a table (CSV)"],
+  ["Insert a picture from My Documents", "Insert a recent picture"], ["from My Documents…`", "…`"], ["PDFs in My Documents (open as shapes)", "Recent PDFs (open as shapes)"], ["No drawings in My Documents yet.", "No recent drawings yet."], ["No Netprint diagrams in My Documents yet.", "No recent Netprint diagrams yet."], ["No PDFs or pictures in My files.", "No recent PDFs or pictures."],
+  ["color: P.muted }}>My Documents</p>", "color: P.muted }}>Recent files</p>"], [`<Briefcase className="w-3.5 h-3.5" />My Documents</p>`, `<Briefcase className="w-3.5 h-3.5" />Recent files</p>`], [`/>My Documents…</button>`, `/>Recent pictures…</button>`]];
 const used = new Set();
 const offline = { name: "aegis-offline", enforce: "pre",
   resolveId(id, from) { if (id.startsWith("@talio/")) { const p = path.join(SRC, id.slice(7)); for (const e of ["", ".ts", ".tsx"]) if (fs.existsSync(p + e) && fs.statSync(p + e).isFile()) return p + e; return null; }
     if (from && id.startsWith(".") && from.startsWith(SRC)) { const rel = path.relative(SRC, path.resolve(path.dirname(from), id)).replaceAll("\\", "/").replace(/\.tsx?$/, ""); if (SWAP[rel]) return path.join(OWN, SWAP[rel]); }
     if (from && from.startsWith(OWN) && !id.startsWith(".") && !path.isAbsolute(id)) return this.resolve(id, path.join(SRC, "main.tsx"), { skipSelf: true }); },
-  // What Talio calls My Documents is, here, the folder Documents › Aegis on this computer: the screens say so.
-  transform(code, id) { let out = code; EDIT.forEach(([f, a, b], i) => { if (id.split("?")[0] === path.join(SRC, f) && out.includes(a)) { out = out.replace(a, () => b); used.add(i); } }); if (/\.tsx?$/.test(id.split("?")[0]) && !id.includes("node_modules")) out = out.replaceAll("My Documents", "Documents › Aegis").replaceAll("My files", "Documents › Aegis").replaceAll("AI isn't available in this view. Open Talio inside claude.ai to use it.", "AI needs Talio online: it can't run on this computer by itself."); return out === code ? null : { code: out, map: null }; } };
+  // Talio's words about My Documents, its own place for files, as they are here. What is left names a folder (main.tsx __place).
+  transform(code, id) { let out = code; EDIT.forEach(([f, a, b], i) => { if (id.split("?")[0] === path.join(SRC, f) && out.includes(a)) { out = out.replace(a, () => b); used.add(i); } }); if (/\.tsx?$/.test(id.split("?")[0]) && !id.includes("node_modules")) out = WORDS.reduce((o, [a, b]) => o.replaceAll(a, b), out).replaceAll("My Documents", "Documents › Aegis").replaceAll("My files", "Documents › Aegis").replaceAll("AI isn't available in this view. Open Talio inside claude.ai to use it.", "AI needs Talio online: it can't run on this computer by itself."); return out === code ? null : { code: out, map: null }; } };
 // Talio's own fix for libraries that clash with its frozen Object.prototype (vite.config.ts, talio-override-fix).
 const conf = await loadConfigFromFile({ command: "build", mode: "production" }, path.join(TOP, "vite.config.ts")), fix = (conf.config.plugins || []).flat().find(p => p && p.name === "talio-override-fix");
 if (!fix) { console.error("vite.config.ts no longer has talio-override-fix."); process.exit(1); }
