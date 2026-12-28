@@ -56,6 +56,16 @@ offline/test-sumbook.mjs`):
 - *Receipts to Rows*: many photos, scans and PDFs read on the computer by the OCRX reader, looked at by a person, then put in as rows
   (`src/receipt.ts`). `stage.mjs` gives Sumbook the readers for the languages it offers: about 85 MB.
 
+**Stage Tools** (the button at the bottom right, or the Tools menu; `src/Stage.tsx`, tested by `node --experimental-strip-types
+offline/test-stage.mjs`):
+- *Who Sees What*: who each slide is for, and single objects on it; a version for one audience opens in a new window. Slides, pictures and
+  notes that are left out aren't in the new file at all (`src/deck.ts`, `makeVersion`). Slides keep this in a hidden box called
+  `Stage versions`; objects in their name, as `Price [for: Board]`. Versions carry neither.
+- *Languages*: each text in several languages in the same box, written by a person or brought in from a list (.xlsx) a translator filled
+  in. It doesn't translate. A text changed since is shown as not translated. Text in charts and pictures isn't covered.
+- *Talk Time*: the time of a talk from its speaker notes, then from rehearsals with a clock (`src/talk.ts`). Rehearsals stay on this computer.
+- *Small Text*: text smaller than the last row can read, from the size of the picture and the distance (16 minutes of arc, ISO 9241-303).
+
 **Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
 font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
 cell in its own font and keeps the font's name in the file.

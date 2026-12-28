@@ -1,7 +1,7 @@
 # Makes the separate apps (offline/): Quill, Sumbook, Stage, PDF, Blueprint and Netprint, for Mac and Windows.
 #   - Publish a release named offline-v<the version in offline/apps.json>: the files are made, tried on a Mac and on
 #     Windows, and then put on that release. Horizon Browser installs and updates the apps from there.
-#   - A pull request that changes offline/ makes and tries three of them.
+#   - A pull request that changes offline/ makes and tries four of them.
 name: Build separate apps
 on:
   release:
@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        app: ${{ fromJSON(github.event_name == 'pull_request' && '["word","grid","pdf"]' || '["word","grid","deck","pdf","diagram","net"]') }}
+        app: ${{ fromJSON(github.event_name == 'pull_request' && '["word","grid","deck","pdf"]' || '["word","grid","deck","pdf","diagram","net"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

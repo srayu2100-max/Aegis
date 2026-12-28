@@ -1,0 +1,15 @@
+// A small reader and writer for the XML inside Office files: what isn't changed is written back as it was. Runs in the app and in node.
+export type El = { n: string; a: Record<string, string>; c: (El | string)[] };   // names with their prefix; attributes and text as written (escaped)
+const MAP: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+export const unesc = (s: string) => s.replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, (m, x) => x[0] === "#" ? String.fromCodePoint(x[1] === "x" ? parseInt(x.slice(2), 16) : Number(x.slice(1))) : MAP[x] ?? m);
+export const esc = (s: string) => s.replace(/[&<>"]/g, (x) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[x]).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+export function parse(src: string): El { const root: El = { n: "", a: {}, c: [] }, st = [root], re = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<!DOCTYPE[^>]*>|<\/([^\s>]+)\s*>|<([^\s/>]+)((?:\s+[^\s=>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g; let at = 0, m: RegExpExecArray | null;
+  while ((m = re.exec(src))) { const top = st[st.length - 1]; if (m.index > at) top.c.push(src.slice(at, m.index)); at = re.lastIndex; if (m[1] !== undefined) top.c.push(esc(m[1])); else if (m[2]) { if (st.length < 2 || top.n !== m[2]) throw new Error("The file is damaged."); st.pop(); } else if (m[3]) { const a: Record<string, string> = {}; for (const x of m[4].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) a[x[1]] = x[2] ?? x[3].replace(/"/g, "&quot;"); const e: El = { n: m[3], a, c: [] }; top.c.push(e); if (!m[5]) st.push(e); } else if (/^<\?|^<!--/.test(m[0])) top.c.push(m[0]); }
+  if (st.length !== 1) throw new Error("The file is damaged."); if (at < src.length) root.c.push(src.slice(at)); return root; }
+export const write = (e: El): string => { const c = e.c.map(x => typeof x === "string" ? x : write(x)).join(""); if (!e.n) return c; const a = Object.entries(e.a).map(([k, v]) => ` ${k}="${v}"`).join(""); return c || e.c.length ? `<${e.n}${a}>${c}</${e.n}>` : `<${e.n}${a}/>`; };
+export const kids = (e: El | null | undefined, n?: string): El[] => (e ? e.c.filter((x): x is El => typeof x !== "string" && (!n || x.n === n)) : []);
+export const kid = (e: El | null | undefined, ...path: string[]): El | null => { let x: El | null = e || null; for (const n of path) x = kids(x, n)[0] || null; return x; };
+export const all = (e: El | null | undefined, n: string, out: El[] = []): El[] => { for (const x of kids(e)) { if (x.n === n) out.push(x); all(x, n, out); } return out; };
+export const text = (e: El | null | undefined): string => e ? e.c.map(x => typeof x === "string" ? (x.startsWith("<") ? "" : unesc(x)) : text(x)).join("") : "";
+// Takes out every element the test says yes to.
+export const drop = (e: El, f: (x: El) => boolean): number => { let n = 0; e.c = e.c.filter(x => { if (typeof x !== "string" && f(x)) { n++; return false; } return true; }); for (const x of kids(e)) n += drop(x, f); return n; };
