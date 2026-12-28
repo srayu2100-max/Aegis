@@ -11,7 +11,7 @@ computer's own program opens the file meanwhile.
 **Paperless and email.** Sign Myself works on the computer, in PDF. Get Signatures, Send to Approve, File in Paperless, My
 Requests, Email as PDF and Sumbook's Send Emails open **Talio in a window of its own**: the person signs in there as always,
 and the document is already in place (`talio-preload.js`; Talio-Enterprise-Suite `src/aegis/Link.tsx`). They check and press
-send themselves. When Talio can't take it (no internet, an older Talio), the PDF waits in **Documents › Aegis › Paperless**
+send themselves. When Talio can't take it (no internet, an older Talio), the person saves the PDF where they choose
 and the browser opens. File › Email as PDF can also use Courier, when it is installed: it starts a message with the PDF attached. The window names itself `AegisApps/<version>`, which Talio's "only in Horizon Browser" rule lets in
 (`app/gate.js`). AI and editing together are still in Talio only.
 
@@ -20,8 +20,9 @@ and the browser opens. File › Email as PDF can also use Courier, when it is in
 Before 1.1.0 they were called WordCraft, GridCraft, DeckCraft, PdfCraft, DiagramCraft and NetCraft (`was` in
 `apps.json`). The app ids, settings folders and file marks keep those names, so an update takes the old app's place.
 
-Files are saved on the computer: in **Documents › Aegis**, in any folder the person chooses, or back where the file was
-opened from.
+Files are saved on the computer, in the folder the person chooses in the computer's own Save window: every new file, every PDF and every
+export asks. Save on a file that has a place goes back there. (Before 1.3.2, PDFs and new files went to Documents › Aegis without asking; what
+is there stays, and File › Show the Older Aegis Folder opens it.)
 
 **AutoSave** is on in every app (File › AutoSave turns it off, for all of them). About 10 seconds after a change, and when the
 window is left or closed, the file itself is saved, for every document open in the window. A document that has no file yet

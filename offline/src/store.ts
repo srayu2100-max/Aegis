@@ -1,8 +1,6 @@
 // Takes the place of Talio's src/pdf/store.ts in the offline apps: the same functions, but My Documents is the folder
-// Documents/Aegis on this computer (main.js) instead of the person's space in the database.
+// the person chooses in the computer's own Save window (main.js) instead of their space in the database. docs is the files used lately.
 import { useEffect, useState } from "react";
-// @ts-ignore  resolved to Talio's own file by vite.config.mjs
-import { freeName } from "@talio/suite/data";
 const A = (window as any).aegis;
 export const DOC_MAX = Infinity, VERSIONS = 0, BIN_DAYS = 0;
 export const cleanName = (n) => String(n || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim().slice(0, 140);
@@ -35,8 +33,12 @@ export async function findDoc(folder, name) { await refresh(); return docs.find(
 export async function docNames(folder = "") { return A.names(String(folder || "")); }
 export async function trashDoc(d) { await A.trash({ name: d.name, folder: d.folder || "" }); refresh(); }
 export const deleteDoc = trashDoc;
-export async function saveDocAsk(file, { tool = "", folder = "" } = {}) { const fd = String(folder || "");
-  const nm = await freeName(file.name, await docNames(fd), fd ? `My Documents › ${fd}` : "My Documents", { replace: true }); if (!nm) return null;
-  return saveDoc(nm.name === file.name ? file : new File([file], nm.name, { type: file.type }), { tool, folder: fd, mode: nm.replace ? "replace" : "unique" }); }
+// A file with no place yet: the computer's own Save window, which also asks about replacing. Null when the person cancels.
+export async function saveDocAsk(file, { folder = "" }: any = {}) { const x = (String(file.name).match(/\.[^.]+$/) || [""])[0], p = await A.pickSave({ name: file.name, folder: String(folder || "") }); if (!p) return null;
+  return saveDoc(new File([file], p.name + x, { type: file.type }), { folder: p.folder, mode: "unique" }); }
+// Exports: one Save window for each export. The other files of the same export (a picture for each page) go to the same folder.
+let line: Promise<any> = Promise.resolve(), last: any = { t: 0, p: null };
+export function saveExport(file, folder = "") { const at = Date.now(); return line = line.catch(() => null).then(async () => { const more = at < last.t + 1500; if (more && !last.p) return null;
+  const r = more ? await saveDoc(file, { folder: last.p.folder, mode: "unique" }) : await saveDocAsk(file, { folder }); last = { t: Date.now(), p: more ? last.p : r }; return r; }); }
 const no = async () => { throw new Error("That isn't part of the offline app."); };
 export const loadDocVersion = no, restoreDocVersion = no, renameDoc = no, moveDoc = no, restoreDoc = no;

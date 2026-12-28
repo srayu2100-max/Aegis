@@ -69,13 +69,13 @@ Section
   WriteRegStr HKCU "${UN}" "UninstallString" '"$INSTDIR\Uninstall ${NAME}.exe"'
   WriteRegDWORD HKCU "${UN}" "NoModify" 1
   WriteRegDWORD HKCU "${UN}" "NoRepair" 1
-  ; Its settings are in AppData and the files in Documents\Aegis: both stay.
+  ; Its settings are in AppData and stay. The person's files are wherever they saved them.
   IfFileExists "${OLD}\Uninstall ${WAS}.exe" 0 +2
   ExecWait '"${OLD}\Uninstall ${WAS}.exe" /S'
 SectionEnd
 
 Section "Uninstall"
-  ; The person's files in Documents\Aegis are never touched.
+  ; The person's files are never touched.
   RMDir /r "$INSTDIR"
   Delete "$SMPROGRAMS\Aegis\${NAME}.lnk"
   RMDir "$SMPROGRAMS\Aegis"

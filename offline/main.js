@@ -22,7 +22,10 @@ app.commandLine.appendSwitch("host-resolver-rules", ["MAP * ~NOTFOUND", ...TALIO
 app.setPath("userData", path.join(app.getPath("appData"), `Aegis ${ME.was}`));
 if (process.env.AEGIS_TEST_DOCS) app.setPath("documents", process.env.AEGIS_TEST_DOCS);
 const MAC = process.platform === "darwin", COMPUTER = MAC ? "Mac" : "PC";
-const home = () => path.join(app.getPath("documents"), "Aegis");
+const home = () => path.join(app.getPath("documents"), "Aegis"); // where versions before 1.3.2 kept files by themselves; now nothing goes there unless the person picks it
+// The folder the person chose last, for the Save windows to start in: Documents the first time. One for all the apps.
+const LASTDIR = () => path.join(LINK, "last-folder.json"), lastDir = () => { try { const d = JSON.parse(fs.readFileSync(LASTDIR(), "utf8")).dir; if (d && fs.statSync(d).isDirectory()) return d; } catch (e) {} return app.getPath("documents"); };
+const useDir = (d) => { try { fs.mkdirSync(LINK, { recursive: true }); fs.writeFileSync(LASTDIR(), JSON.stringify({ dir: d })); } catch (e) {} return d; };
 const extOf = (n) => path.extname(String(n)).slice(1).toLowerCase();
 
 // ---- the app's own files ----
@@ -37,7 +40,7 @@ async function serve(req) {
 // ---- files ----
 const clean = (n) => String(n || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/^\.+|[. ]+$/g, "").trim().slice(0, 140);
 // Folder labels for files opened from outside Documents/Aegis: label -> real folder. Only this process adds them.
-const outside = new Map(), redirect = new Map();
+const outside = new Map(), redirect = new Map(), inOld = (file) => path.resolve(file).startsWith(path.resolve(home()) + path.sep);
 function labelOf(dir) {
   if (path.resolve(dir) === path.resolve(home())) return "";
   if (path.resolve(path.dirname(dir)) === path.resolve(home())) return path.basename(dir);
@@ -51,11 +54,15 @@ async function put(file, bytes) { // written beside the file first, so a failure
   await fsp.mkdir(path.dirname(file), { recursive: true }); const tmp = path.join(path.dirname(file), `.~${process.pid}-${Date.now()}.tmp`);
   try { await fsp.writeFile(tmp, bytes); await fsp.rename(tmp, file); } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
 }
+// The files opened and saved lately, wherever they are, and those in the older Aegis folder: Open in Blueprint and Netprint lists them.
+const RECENT = () => path.join(app.getPath("userData"), "recent.json"), recent = () => { try { const l = JSON.parse(fs.readFileSync(RECENT(), "utf8")); return Array.isArray(l) ? l.filter(x => typeof x === "string") : []; } catch (e) { return []; } };
+const used = (file) => { const f = path.resolve(file); try { fs.writeFileSync(RECENT(), JSON.stringify([f, ...recent().filter(x => x !== f)].slice(0, 60))); } catch (e) {} app.addRecentDocument(f); };
 async function list() {
   const out = [], add = async (dir, folder) => { for (const e of await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])) { if (e.name.startsWith(".") || e.name.startsWith("~$")) continue;
     if (e.isDirectory() && !folder) await add(path.join(dir, e.name), e.name);
     else if (e.isFile()) { const s = await fsp.stat(path.join(dir, e.name)).catch(() => null); if (s) out.push({ id: `${folder}/${e.name}`, name: e.name, folder, size: s.size, at: s.mtime.toISOString() }); } } };
-  await add(home(), ""); return out;
+  await add(home(), ""); const old = path.resolve(home()) + path.sep;
+  for (const f of recent()) { if (f.startsWith(old)) continue; const s = await fsp.stat(f).catch(() => null), folder = s && labelOf(path.dirname(f)); if (s && s.isFile()) out.push({ id: `${folder}/${path.basename(f)}`, name: path.basename(f), folder, size: s.size, at: s.mtime.toISOString() }); } return out;
 }
 const free = async (dir, name) => { const e = path.extname(name), b = name.slice(0, name.length - e.length); let n = name; for (let i = 2; fs.existsSync(path.join(dir, n)); i++) n = `${b} (${i})${e}`; return n; };
 
@@ -121,6 +128,19 @@ const histAdd = (file, paras) => (histBusy = histBusy.catch(() => {}).then(async
 const wins = new Map(); // webContents id -> { win, pending, dirty, name, closing }
 const of = (e) => { const w = wins.get(e.sender.id); if (!w || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).hostname !== HOST) throw new Error("Refused."); return w; };
 const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(path.dirname(file)), bytes: await fsp.readFile(file), run: await takeRun(file) });
+// The computer's own Save window. Answers the file, always with the ending it should have, or null.
+const TEST_SAVE = !app.isPackaged && process.env.AEGIS_TEST_SAVE; // tests: a file that holds the folder to "choose", or nothing for Cancel
+async function askWhere(w, name, dir, message = "") {
+  const n = clean(name) || "file", x = extOf(n), at = path.join(dir || lastDir(), n); let file = "";
+  if (TEST_SAVE) { const d = fs.readFileSync(TEST_SAVE, "utf8").trim(); fs.appendFileSync(`${TEST_SAVE}.log`, `${at}\n`); if (d) file = path.join(d, n); }
+  else { const r = await dialog.showSaveDialog(w.win, { defaultPath: at, ...(message ? { message, title: message } : {}), ...(x ? { filters: [{ name: x.toUpperCase(), extensions: [x] }] } : {}) }); file = r.canceled ? "" : r.filePath || ""; }
+  if (!file) return null;
+  if (x && extOf(file) !== x) { file = `${file}.${x}`; if (fs.existsSync(file)) { const q = await dialog.showMessageBox(w.win, { type: "warning", message: `Replace ${path.basename(file)}?`, buttons: ["Replace", "Cancel"], defaultId: 1, cancelId: 1, noLink: true }); if (q.response !== 0) return null; } }
+  useDir(path.dirname(file)); return file;
+}
+// What the messages say: "Downloads on this Mac".
+const placeName = (file) => `${path.basename(path.dirname(file)) || path.dirname(file)} on this ${COMPUTER}`;
+const askedDir = (folder) => folder ? dirOf(folder) : ""; // the folder of the document it is made from, when it has one
 // Files the person has just named in the computer's own Save window, which has already asked about replacing.
 const agreed = new Set();
 const bytesOf = (b) => { if (b instanceof Uint8Array) return b; if (b instanceof ArrayBuffer) return new Uint8Array(b); throw new Error("Nothing to save."); };
@@ -146,40 +166,38 @@ ipcMain.handle("aegis:read", async (e, d) => { of(e); return fsp.readFile(path.j
 ipcMain.handle("aegis:trash", async (e, d) => { of(e); await shell.trashItem(path.join(dirOf(d.folder), clean(d.name))); });
 // ask: the page can't tell which file this is (another file of the same name was opened inside the app), so ask where.
 ipcMain.handle("aegis:save", async (e, { name, folder, mode, bytes, ask }) => { const w = of(e), data = bytesOf(bytes), n = clean(name) || "file", key = `${folder || ""}/${n}`.toLowerCase();
-  let file = path.join(dirOf(folder), n);
-  if (ask) { const r = await dialog.showSaveDialog(w.win, { defaultPath: file, filters: [{ name: extOf(n).toUpperCase(), extensions: [extOf(n)] }] }); if (r.canceled || !r.filePath) return null; file = r.filePath; redirect.set(key, file); }
-  else if (agreed.delete(file)) { /* chosen in the Save window */ }
+  let file = path.join(dirOf(folder), n), picked = false;
+  if (ask) { file = await askWhere(w, n, askedDir(folder)); if (!file) return null; redirect.set(key, file); picked = true; }
+  else if (agreed.delete(file)) picked = true; // chosen in the Save window
   else if (mode === "unique") file = path.join(path.dirname(file), await free(path.dirname(file), n));
   else if (redirect.has(key)) file = redirect.get(key);
-  const was = fs.existsSync(file); await keepEarlier(file); await put(file, data); app.addRecentDocument(file);
-  return { name: path.basename(file), folder: labelOf(path.dirname(file)), replaced: was }; });
-ipcMain.handle("aegis:folder", async (e) => { const w = of(e), r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: home(), properties: ["openDirectory", "createDirectory"] }); return r.canceled || !r.filePaths[0] ? null : labelOf(r.filePaths[0]); });
+  // The last word: nothing new goes into Documents/Aegis unless the person has just picked it in the Save window.
+  if (!picked && inOld(file) && (mode === "unique" || !fs.existsSync(file))) { file = await askWhere(w, n, ""); if (!file) return null; redirect.set(key, file); }
+  const was = fs.existsSync(file); await keepEarlier(file); await put(file, data); used(file);
+  return { name: path.basename(file), folder: labelOf(path.dirname(file)), at: placeName(file), replaced: was }; });
 // The computer's own Save window, for a file that has no place yet. Answers the name (without its ending) and the folder.
 const placeOf = (d) => { const n = clean(d.name), k = `${d.folder || ""}/${n}`.toLowerCase(); return redirect.get(k) || path.join(dirOf(d.folder), n); };
-ipcMain.handle("aegis:pick-save", async (e, { name, folder }) => { const w = of(e), n = clean(name) || "file", x = extOf(n); await fsp.mkdir(home(), { recursive: true });
-  const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(dirOf(folder), n), filters: [{ name: x.toUpperCase(), extensions: [x] }] }); if (r.canceled || !r.filePath) return null;
-  const file = extOf(r.filePath) === x ? r.filePath : `${r.filePath}.${x}`; if (file !== r.filePath && fs.existsSync(file)) { const q = await dialog.showMessageBox(w.win, { type: "warning", message: `Replace ${path.basename(file)}?`, buttons: ["Replace", "Cancel"], defaultId: 1, cancelId: 1, noLink: true }); if (q.response !== 0) return null; }
+ipcMain.handle("aegis:pick-save", async (e, { name, folder }) => { const w = of(e), n = clean(name) || "file", x = extOf(n), file = await askWhere(w, n, askedDir(folder)); if (!file) return null;
   agreed.add(file); return { name: path.basename(file).slice(0, -(x.length + 1)), folder: labelOf(path.dirname(file)) }; });
 // Copies of finished files (Save to PC, Save to Mac): one file asks its name and place, several ask for a folder.
 ipcMain.handle("aegis:save-to", async (e, files) => { const w = of(e), l = (files || []).slice(0, 2000).map(f => ({ name: clean(f.name) || "file", data: bytesOf(f.bytes) })); if (!l.length) return null;
-  if (l.length === 1) { const x = extOf(l[0].name), r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(home(), l[0].name), ...(x ? { filters: [{ name: x.toUpperCase(), extensions: [x] }] } : {}) }); if (r.canceled || !r.filePath) return null; await keepEarlier(r.filePath); await put(r.filePath, l[0].data); return `${path.basename(r.filePath)} is saved in ${path.basename(path.dirname(r.filePath))}.`; }
-  const r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: home(), properties: ["openDirectory", "createDirectory"] }); if (r.canceled || !r.filePaths[0]) return null; const d = r.filePaths[0];
-  for (const f of l) await put(path.join(d, await free(d, f.name)), f.data); return `${l.length} files are saved in ${path.basename(d)}.`; });
+  if (l.length === 1) { const file = await askWhere(w, l[0].name); if (!file) return null; await keepEarlier(file); await put(file, l[0].data); return `${path.basename(file)} is saved in ${placeName(file)}.`; }
+  const r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: lastDir(), properties: ["openDirectory", "createDirectory"] }); if (r.canceled || !r.filePaths[0]) return null; const d = useDir(r.filePaths[0]);
+  for (const f of l) await put(path.join(d, await free(d, f.name)), f.data); return `${l.length} files are saved in ${placeName(path.join(d, "x"))}.`; });
 // Where a file picked with an app's own Open button is, so Save puts it back there. preload.js gets the path from Electron
 // for a file the person really picked; the page only sees the folder's label.
-ipcMain.handle("aegis:place", (e, p) => { of(e); if (typeof p !== "string" || !path.isAbsolute(p) || !fs.existsSync(p)) return null; return { name: path.basename(p), folder: labelOf(path.dirname(p)) }; });
+ipcMain.handle("aegis:place", (e, p) => { of(e); if (typeof p !== "string" || !path.isAbsolute(p) || !fs.existsSync(p)) return null; used(p); return { name: path.basename(p), folder: labelOf(path.dirname(p)) }; });
 ipcMain.handle("aegis:set-autosave", (e, on) => { of(e); setAutosave(!!on); tickAutosave(); });
 ipcMain.handle("aegis:info", (e) => { of(e); return { autosave: autosave(), computer: COMPUTER }; });
 ipcMain.handle("aegis:pending", async (e) => { const w = of(e), p = w.pending; w.pending = null; return p; });
 ipcMain.handle("aegis:window", (e, f) => { of(e); open(f ? { name: clean(f.name), folder: typeof f.folder === "string" ? f.folder : "", ...(typeof f.folder === "string" ? {} : { fresh: true }), ...(f.pack ? { pack: true } : {}), bytes: bytesOf(f.bytes) } : null); });
-// A file for another app (a PDF made in Quill): kept in Documents/Aegis and opened in that Aegis app. When it isn't
-// installed, the computer's own program for that kind of file opens it.
-async function keep(f, sub = "") { const n = clean(f.name), data = Buffer.from(bytesOf(f.bytes)), dir = sub ? path.join(home(), sub) : home(), same = path.join(dir, n);
-  if (fs.existsSync(same) && data.equals(await fsp.readFile(same))) return same; // it was just saved there
-  const file = path.join(dir, await free(dir, n)); await put(file, data); return file; }
-ipcMain.handle("aegis:other", async (e, f) => { of(e); if (!/\.(pdf|docx|xlsx|pptx|vsdx|csv)$/i.test(clean(f.name))) throw new Error("That kind of file can't be opened here.");
-  const file = await keep(f), a = sister(f.app), name = path.basename(file); if (a && await openIn(a.k, file, f.run)) return { name, app: a.name };
-  const err = await shell.openPath(file); return { name, err, missing: a ? a.name : "" }; });
+// A file for another app (a PDF made in Quill). It was just saved where the person chose (f.folder), or they choose now; then it opens
+// in that Aegis app. When that isn't installed, the computer's own program for that kind of file opens it.
+async function saveFor(w, f, message) { const file = await askWhere(w, f.name, askedDir(f.folder), message); if (!file) return null; await keepEarlier(file); await put(file, Buffer.from(bytesOf(f.bytes))); used(file); return file; }
+ipcMain.handle("aegis:other", async (e, f) => { const w = of(e); if (!/\.(pdf|docx|xlsx|pptx|vsdx|csv)$/i.test(clean(f.name))) throw new Error("That kind of file can't be opened here.");
+  const a = sister(f.app), there = f.saved ? path.join(dirOf(f.folder), clean(f.name)) : "", file = there && fs.existsSync(there) ? there : await saveFor(w, f, a ? `Save ${clean(f.name)}, then it opens in ${a.name}` : ""); if (!file) return { name: "" };
+  const name = path.basename(file); if (a && await openIn(a.k, file, f.run)) return { name, app: a.name };
+  const err = await shell.openPath(file); return { name, err, at: placeName(file), missing: a ? a.name : "" }; });
 // ---- Talio ----
 // Paperless and email are Talio's. The Talio window has its own storage and only Talio's page; the person signs in there as
 // always, and the page takes the documents sent to it (talio-preload.js; Talio-Enterprise-Suite src/aegis/Link.tsx).
@@ -229,22 +247,25 @@ ipcMain.handle("talio:next", (e) => fromTalio(e).jobs.shift() || null);
 // Answers true when Talio has the document (it opens once the person has signed in).
 async function talioSend(job) { if (!talio && holder() && await leaveJob("job", job)) return true; const t = talioWindow(); if (!await t.ready) { if (!t.win.isDestroyed()) t.win.destroy(); return false; } pushJob(job); return true; }
 const ACTIONS = ["sign", "signOthers", "approve", "file"];
-ipcMain.handle("aegis:paperless", async (e, f) => { of(e); if (!f || !f.bytes) { if (await talioSend({ action: "requests" })) return { name: "", talio: true }; await shell.openExternal(TALIO); return { name: "" }; }
-  const file = await keep(f, "Paperless"), name = path.basename(file); if (await talioSend({ action: ACTIONS.includes(f.action) ? f.action : "sign", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
-  shell.showItemInFolder(file); await shell.openExternal(TALIO); return { name }; });
+// Nothing is left on the computer when Talio takes the document. When it can't, the person chooses where the PDF is saved.
+ipcMain.handle("aegis:paperless", async (e, f) => { const w = of(e); if (!f || !f.bytes) { if (await talioSend({ action: "requests" })) return { name: "", talio: true }; await shell.openExternal(TALIO); return { name: "" }; }
+  const name = clean(f.name) || "document.pdf"; if (await talioSend({ action: ACTIONS.includes(f.action) ? f.action : "sign", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
+  const file = await saveFor(w, f, "Talio couldn't take the PDF. Save it, then add it in Talio"); if (!file) return { name: "" };
+  shell.showItemInFolder(file); await shell.openExternal(TALIO); return { name: path.basename(file), at: placeName(file) }; });
 // Email: Courier, which takes a PDF only from COURIER_BOX (courier/courier.patch, files.rs aegis_box) and starts a message with
 // it; the person's own mail program; or Talio's Mail Service, which can attach the PDF by itself.
 const COURIER_BOX = path.join(LINK, "Email");
-async function toCourier(file) {
+async function toCourier(name, data) {
   await fsp.mkdir(COURIER_BOX, { recursive: true }); const old = Date.now() - 86400000;
   for (const n of await fsp.readdir(COURIER_BOX)) { const p = path.join(COURIER_BOX, n), s = await fsp.stat(p).catch(() => null); if (s && s.isFile() && s.mtimeMs < old) await fsp.rm(p, { force: true }); }
-  const to = path.join(COURIER_BOX, await free(COURIER_BOX, path.basename(file))); await fsp.writeFile(to, await fsp.readFile(file)); return openIn("mail", to);
+  const to = path.join(COURIER_BOX, await free(COURIER_BOX, name)); await fsp.writeFile(to, data); return openIn("mail", to);
 }
-ipcMain.handle("aegis:mail", async (e, f) => { const w = of(e), file = await keep(f), name = path.basename(file);
+ipcMain.handle("aegis:mail", async (e, f) => { const w = of(e), name = clean(f.name) || "document.pdf";
   const here = !!whereIs(sister("mail")), ways = [...(here ? ["Courier"] : []), "Send with Talio", "My Mail Program", "Cancel"];
-  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: `${here ? "Courier and Talio attach" : "Talio attaches"} the PDF for you (Talio: sign in, up to 1 MB). With your own mail program, you drag the PDF into the message.`, buttons: ways, defaultId: 0, cancelId: ways.length - 1, noLink: true }), way = ways[r.response];
-  if (!way || way === "Cancel") return { name: "" }; if (way === "Courier" && await toCourier(file)) return { name, courier: true };
+  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: `${here ? "Courier and Talio attach" : "Talio attaches"} the PDF for you (Talio: sign in, up to 1 MB). With your own mail program, you save the PDF first and drag it into the message.`, buttons: ways, defaultId: 0, cancelId: ways.length - 1, noLink: true }), way = ways[r.response];
+  if (!way || way === "Cancel") return { name: "" }; if (way === "Courier" && await toCourier(name, Buffer.from(bytesOf(f.bytes)))) return { name, courier: true };
   if (way === "Send with Talio" && await talioSend({ action: "email", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
+  const file = await saveFor(w, f, way === "My Mail Program" ? "Save the PDF, then drag it into your message" : `${way} couldn't take the PDF. Save it, then drag it into your message`); if (!file) return { name: "" };
   shell.showItemInFolder(file); await shell.openExternal(`mailto:?subject=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}`); return { name }; });
 // Sumbook › Send Emails: one to each row. Talio shows them and asks before anything goes.
 ipcMain.handle("aegis:mails", async (e, list) => { of(e); const l = (Array.isArray(list) ? list : []).slice(0, 500).map(x => ({ to: String(x.to || "").slice(0, 200), subject: String(x.subject || "").slice(0, 250), text: String(x.text || "").slice(0, 20000) })); return l.length ? talioSend({ action: "mails", list: l }) : false; });
@@ -281,10 +302,10 @@ function open(pending = null) {
   win.loadURL(`https://${HOST}/index.html?app=${ME.k}`); return w;
 }
 async function openPath(file) {
-  try { const f = await readFor(path.resolve(file)); app.addRecentDocument(file); const blank = [...wins.values()].find(w => !w.used && !w.pending && !w.dirty); open(f); if (blank) blank.win.close(); }
+  try { const f = await readFor(path.resolve(file)); used(file); const blank = [...wins.values()].find(w => !w.used && !w.pending && !w.dirty); open(f); if (blank) blank.win.close(); }
   catch (e) { dialog.showErrorBox(ME.name, `${path.basename(file)} couldn't be opened: ${e.message}`); }
 }
-const openDialog = async () => { const r = await dialog.showOpenDialog({ title: `Open in ${ME.name}`, defaultPath: fs.existsSync(home()) ? home() : app.getPath("documents"), filters: [{ name: `${ME.name} files`, extensions: ME.ext }, { name: "All files", extensions: ["*"] }], properties: ["openFile", "multiSelections"] }); if (!r.canceled) for (const f of r.filePaths) await openPath(f); };
+const openDialog = async () => { const r = await dialog.showOpenDialog({ title: `Open in ${ME.name}`, defaultPath: lastDir(), filters: [{ name: `${ME.name} files`, extensions: ME.ext }, { name: "All files", extensions: ["*"] }], properties: ["openFile", "multiSelections"] }); if (!r.canceled) for (const f of r.filePaths) await openPath(f); };
 const fromArgs = (argv) => argv.slice(1).filter(a => !a.startsWith("-") && ME.ext.includes(extOf(a)) && fs.existsSync(a));
 
 let menuWho = "";
@@ -294,13 +315,13 @@ function menu() {
     ...(mac ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [{ label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => open() }, { label: "Open…", accelerator: "CmdOrCtrl+O", click: openDialog }, { label: "Save", accelerator: "CmdOrCtrl+S", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:save-now"); } },
       { label: "AutoSave", type: "checkbox", checked: autosave(), click: (m) => setAutosave(m.checked) }, { label: "Show Earlier Versions", click: async () => { await fsp.mkdir(EARLIER(), { recursive: true }); shell.openPath(EARLIER()); } },
-      { type: "separator" }, { label: "Email as PDF…", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", "pdf.email"); } }, { label: "Show the Documents › Aegis Folder", click: async () => { await fsp.mkdir(home(), { recursive: true }); shell.openPath(home()); } }, { type: "separator" }, { role: "close" }, ...(mac ? [] : [{ role: "quit" }])] },
+      { type: "separator" }, { label: "Email as PDF…", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", "pdf.email"); } }, ...(fs.existsSync(home()) ? [{ label: "Show the Older Aegis Folder", click: () => shell.openPath(home()) }] : []), { type: "separator" }, { role: "close" }, ...(mac ? [] : [{ role: "quit" }])] },
     { role: "editMenu" },
     { label: "Apps", submenu: ME.apps.map(a => a.k === ME.k ? { label: a.name, type: "checkbox", checked: true, enabled: false } : { label: a.name, click: async () => { const w = focused(); if (!await openIn(a.k)) offerApp(a, w ? w.win : undefined); } }) },
     { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }).concat({ type: "separator" }, who ? [{ label: `Connected as ${who}`, enabled: false }, { label: "Open Talio", click: talioSignIn }, { label: "Sign Out of Talio", click: () => talio ? talioOut() : leaveJob("sign-out") }] : [{ label: "Sign In to Talio…", click: talioSignIn }]) },
     ...(TOOLS[ME.k] ? [{ label: "Tools", submenu: TOOLS[ME.k].map(([label, t]) => ({ label, click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:tool", t); } })) }] : []),
     { label: "View", submenu: [{ role: "togglefullscreen" }] }, { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { label: "Side by Side", click: () => tile(true) }, { label: "Arrange All", click: () => tile(false) }, ...(mac ? [{ type: "separator" }, { role: "front" }] : [])] },
-    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in once for all the Aegis apps. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
+    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in once for all the Aegis apps. Your files stay on this computer, in the folders you choose.` }) }] },
   ]));
 }
 
