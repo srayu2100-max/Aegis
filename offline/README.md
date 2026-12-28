@@ -75,6 +75,17 @@ offline/test-blueprint.mjs`):
 - *Floor Plan in 3D*: the Floor Plan shapes stood up, with openings for doors and windows, to look at or walk through (`src/plan3d.ts`,
   `src/view3d.ts`; WebGL, no library). 50 px is a metre until the person says otherwise. `Height (m)` sets the height of a plain shape.
 
+**Netprint Tools** (the button at the bottom right, or the Tools menu; `src/Netprint.tsx`, tested by `node --experimental-strip-types
+offline/test-netprint.mjs <Talio source>` and `node offline/test-netlook.mjs`):
+- *What If It Fails?*: every device switched off and every cable cut, one at a time (and two at once), in Netprint's own simulation: who
+  would notice (`src/failure.ts`). For a cable, whether a second one beside it would help.
+- *Change Plan*: the steps from the drawing of how it is now to this one, with commands, how to undo each, and who is cut off meanwhile
+  according to the simulation (`src/netplan.ts`). Saved as a Word document. Nothing is sent to any device.
+- *Compare with the Real Network*: the computer's own network beside the drawing (`netlook.js`, `src/real.ts`). One ping to each address,
+  the computer's own list of neighbours, their names, and the makers of their network cards (`net-makers.txt`). No ports are tried. `main.js`
+  asks before every look, and only looks at a private network this computer is on, 1,022 addresses at most. And a switch's
+  `show lldp neighbors` or `show cdp neighbors`, pasted in, beside its cables in the drawing.
+
 **Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
 font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
 cell in its own font and keeps the font's name in the file.

@@ -103,8 +103,8 @@ async function keepEarlier(file) {
   for (const [, n] of all.sort((a, b) => b[0] - a[0]).slice(KEEP)) await fsp.rm(path.join(dir, n), { force: true });
 }
 
-// The Tools menu: Quill, Sumbook, Stage and Blueprint Tools (src/Quill.tsx, src/Sumbook.tsx, src/Stage.tsx, src/Blueprint.tsx).
-const TOOLS = { word: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]], grid: [["Why Is This Number?", "why"], ["Rules to Keep", "rules"], ["Try in a Draft…", "draft"], ["Receipts to Rows…", "receipts"]], deck: [["Who Sees What", "who"], ["Languages", "langs"], ["Talk Time", "talk"], ["Small Text", "small"]], diagram: [["Run the Process", "run"], ["Compare Versions…", "versions"], ["Floor Plan in 3D", "floor"]] };
+// The Tools menu: Quill, Sumbook, Stage, Blueprint and Netprint Tools (src/Quill.tsx, src/Sumbook.tsx, src/Stage.tsx, src/Blueprint.tsx, src/Netprint.tsx).
+const TOOLS = { word: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]], grid: [["Why Is This Number?", "why"], ["Rules to Keep", "rules"], ["Try in a Draft…", "draft"], ["Receipts to Rows…", "receipts"]], deck: [["Who Sees What", "who"], ["Languages", "langs"], ["Talk Time", "talk"], ["Small Text", "small"]], diagram: [["Run the Process", "run"], ["Compare Versions…", "versions"], ["Floor Plan in 3D", "floor"]], net: [["What If It Fails?", "fails"], ["Change Plan…", "plan"], ["Compare with the Real Network…", "real"]] };
 
 // ---- Paragraph History (Quill) ----
 // Each kept save of a document as its paragraphs' text, one file for each document, only on this computer. A text that is in many
@@ -124,6 +124,15 @@ const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(pa
 const agreed = new Set();
 const bytesOf = (b) => { if (b instanceof Uint8Array) return b; if (b instanceof ArrayBuffer) return new Uint8Array(b); throw new Error("Nothing to save."); };
 
+// Netprint looks at the network this computer is on (netlook.js): only a network of this computer, only after the person has said yes to
+// this very look in the computer's own window, and one look at a time. The page can't choose what is looked at beyond that.
+let looking = null; const TEST_LOOK = !app.isPackaged && process.env.AEGIS_TEST_LOOK;
+ipcMain.handle("aegis:nets", (e) => { of(e); if (ME.k !== "net") return []; return TEST_LOOK ? [JSON.parse(fs.readFileSync(TEST_LOOK, "utf8")).net] : require("./netlook.js").nets(); });
+ipcMain.handle("aegis:look", async (e, cidr) => { const w = of(e); if (ME.k !== "net") throw new Error("Refused."); if (looking) throw new Error("Netprint is already looking. Wait until it is done."); if (TEST_LOOK) return JSON.parse(fs.readFileSync(TEST_LOOK, "utf8"));
+  const NL = require("./netlook.js"), n = NL.nets().find(x => x.cidr === cidr); if (!n) throw new Error("This computer isn't on that network any more."); const me = looking = { stop: false };
+  try { const r = await dialog.showMessageBox(w.win, { type: "question", buttons: ["Look at it", "Cancel"], defaultId: 1, cancelId: 1, message: `Look at the network ${n.cidr}?`, detail: `Netprint sends one ping to each of its ${n.count.toLocaleString("en-US")} addresses (${n.name}), and reads the names and makers of what answers. It changes nothing, and what it finds stays on this computer.\n\nOnly do this on a network you may look at. Some companies see it in their security logs.` }); if (r.response !== 0) return null;
+    let last = 0; return await NL.look(n, (a, b) => { if (Date.now() - last > 150 && !w.win.isDestroyed()) { last = Date.now(); w.win.webContents.send("aegis:look", [a, b]); } }, () => me.stop || w.win.isDestroyed()); } finally { looking = null; } });
+ipcMain.handle("aegis:look-stop", (e) => { of(e); if (looking) looking.stop = true; });
 // A window behind another one is put to sleep by the computer, and its engine then doesn't answer. While Sumbook compares a draft with its
 // workbook, or puts its changes in, this app's windows are kept awake: for a minute at most after the last call.
 let sleepAgain = 0; const awake = (on) => { clearTimeout(sleepAgain); for (const w of wins.values()) if (!w.win.isDestroyed()) w.win.webContents.setBackgroundThrottling(!on); if (on) sleepAgain = setTimeout(() => awake(false), 60000); };

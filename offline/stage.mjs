@@ -17,6 +17,8 @@ export function stage(k, out) {
   if (k === "pdf") for (const c of ["wordcraft", "gridcraft", "deckcraft"]) fs.cpSync(path.join(ENGINES, c), path.join(www, c), { recursive: true });
   // Reading scans (OCRX) works on the computer too: its readers and language data.
   if (k === "pdf") fs.cpSync(path.join(HERE, "../talio/ocr"), path.join(www, "ocr"), { recursive: true });
+  // Netprint looks at the network, and knows the makers of network cards.
+  if (k === "net") for (const f of ["netlook.js", "net-makers.txt", "net-makers-LICENSE.txt"]) fs.copyFileSync(path.join(HERE, f), path.join(out, f));
   // Sumbook reads receipts with the same readers, in the languages it offers (src/Sumbook.tsx).
   if (k === "grid") fs.cpSync(path.join(HERE, "../talio/ocr"), path.join(www, "ocr"), { recursive: true, filter: (f) => { const n = path.basename(f), l = /^([a-z]{3})\.traineddata/.exec(n), r = /^rec-([a-z]+)\.tar/.exec(n); return l ? ["eng", "tha", "lao", "khm", "mya", "vie"].includes(l[1]) : r ? ["th", "latin"].includes(r[1]) : true; } });
   return a;

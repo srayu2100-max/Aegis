@@ -106,6 +106,8 @@ const EDIT = [
   // the file AutoSave may write to, which is only ever a drawing these apps made or the person has saved here.
   ["diagram/DiagramCraft.tsx", `localStorage.setItem(DRAFT, JSON.stringify({ v: 2, name, theme, pages }));`, `(window as any).__keep(name, { v: 2, name, theme, pages });`],
   ["netcraft/NetCraft.tsx", `localStorage.setItem(DRAFT, JSON.stringify(net));`, `(window as any).__keep(net.name, net);`],
+  // Netprint Tools (src/Netprint.tsx) read the network, open another version of it to compare, and draw what the person asks for.
+  ["netcraft/NetCraft.tsx", `dt.api.talio = (a) => office.run(a); });`, `dt.api.talio = (a) => office.run(a); dt.api.draw = () => ({ net, change, read: readNet, setView, gallery, side: nhR, setSide: setNhR, fit: () => rfi.current && rfi.current.fitView({ padding: .12, maxZoom: 1.1, duration: 250 }) }); });`],
   // Blueprint Tools (src/Blueprint.tsx) read the drawing and write shape data into it.
   ["diagram/DiagramCraft.tsx", `dt.api.talio = (a) => office.run(a); });`, `dt.api.talio = (a) => office.run(a); dt.api.draw = () => ({ name, pages, cur: curRef.current, setPages, setCur, snapshot, rf }); });`],
   ["diagram/DiagramCraft.tsx", `setName(b2); savedAs.current = b2;`, `setName(b2); savedAs.current = b2; if (dt) dt.src = fn;`],

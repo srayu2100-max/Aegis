@@ -24,7 +24,7 @@ for (const k of apps) for (const w of want) {
   for (const arch of archs) outs.push(...await packager({ dir: path.join(dir, "src"), out: path.join(dir, "out"), name: a.name, platform, arch, electronVersion, overwrite: true, quiet: true, prune: false, asar: true, tmpdir: path.join(dir, "t"),
     ...(process.env.ELECTRON_ZIPS ? { electronZipDir: process.env.ELECTRON_ZIPS } : {}), appBundleId: a.id, appVersion: LIST.version, appCopyright: "Talio", icon: path.join(HERE, "icons", k + (platform === "win32" ? ".ico" : ".icns")),
     win32metadata: { CompanyName: "Talio", FileDescription: a.name, ProductName: a.name, InternalName: a.name }, appCategoryType: "public.app-category.productivity",
-    extendInfo: { CFBundleDocumentTypes: [{ CFBundleTypeName: `${a.name} file`, CFBundleTypeRole: "Editor", LSHandlerRank: "Alternate", CFBundleTypeExtensions: a.ext }] } }));
+    extendInfo: { ...(k === "net" ? { NSLocalNetworkUsageDescription: "Netprint looks at the devices on your network when you ask it to compare them with your drawing." } : {}), CFBundleDocumentTypes: [{ CFBundleTypeName: `${a.name} file`, CFBundleTypeRole: "Editor", LSHandlerRank: "Alternate", CFBundleTypeExtensions: a.ext }] } }));
   const built = outs[0];
   for (const f of ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]) { const p = a.craft && path.join(HERE, "engines", a.craft, f); if (p && fs.existsSync(p)) fs.copyFileSync(p, path.join(built, `${a.name}-${f}.txt`)); }
   if (platform === "win32") {
