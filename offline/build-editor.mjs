@@ -106,6 +106,8 @@ const EDIT = [
   // the file AutoSave may write to, which is only ever a drawing these apps made or the person has saved here.
   ["diagram/DiagramCraft.tsx", `localStorage.setItem(DRAFT, JSON.stringify({ v: 2, name, theme, pages }));`, `(window as any).__keep(name, { v: 2, name, theme, pages });`],
   ["netcraft/NetCraft.tsx", `localStorage.setItem(DRAFT, JSON.stringify(net));`, `(window as any).__keep(net.name, net);`],
+  // Blueprint Tools (src/Blueprint.tsx) read the drawing and write shape data into it.
+  ["diagram/DiagramCraft.tsx", `dt.api.talio = (a) => office.run(a); });`, `dt.api.talio = (a) => office.run(a); dt.api.draw = () => ({ name, pages, cur: curRef.current, setPages, setCur, snapshot, rf }); });`],
   ["diagram/DiagramCraft.tsx", `setName(b2); savedAs.current = b2;`, `setName(b2); savedAs.current = b2; if (dt) dt.src = fn;`],
   ["netcraft/NetCraft.tsx", `setDocName(fn); setDirty(false);`, `setDocName(fn); setDirty(false); if (dt) dt.src = fn;`],
   ["diagram/DiagramCraft.tsx", `const openFile = async (f, from = null) => { setHome(from);`, `const openFile = async (f, from = null) => { if (dt && dt.booted && pages.some(p => p.nodes.length)) { setOpen(false); return (window as any).aegis.newWindow({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), ...(from ? { folder: from.folder || "" } : {}) }); } if (dt) { dt.booted = true; dt.src = ""; } setHome(from);`],

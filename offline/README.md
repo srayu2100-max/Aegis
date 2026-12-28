@@ -66,6 +66,15 @@ offline/test-stage.mjs`):
 - *Talk Time*: the time of a talk from its speaker notes, then from rehearsals with a clock (`src/talk.ts`). Rehearsals stay on this computer.
 - *Small Text*: text smaller than the last row can read, from the size of the picture and the distance (16 minutes of arc, ISO 9241-303).
 
+**Blueprint Tools** (the button at the bottom right, or the Tools menu; `src/Blueprint.tsx`, tested by `node --experimental-strip-types
+offline/test-blueprint.mjs`):
+- *Run the Process*: many cases go through the steps and lines of the page, wait for a free person and are timed (`src/process.ts`): where
+  work gets stuck, how busy everybody is, what would help most, and one day to watch. Steps in a lane share its people. Times, people and
+  chances are shape data (`Time (min)`, `People`, `Who`, `Chance: Yes`, `New case every (min)`), so Visio shows them too.
+- *Compare Versions*: this drawing against another file or the saved one, on the drawing itself (`src/compare.ts`).
+- *Floor Plan in 3D*: the Floor Plan shapes stood up, with openings for doors and windows, to look at or walk through (`src/plan3d.ts`,
+  `src/view3d.ts`; WebGL, no library). 50 px is a metre until the person says otherwise. `Height (m)` sets the height of a plain shape.
+
 **Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
 font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
 cell in its own font and keeps the font's name in the file.

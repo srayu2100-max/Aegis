@@ -103,8 +103,8 @@ async function keepEarlier(file) {
   for (const [, n] of all.sort((a, b) => b[0] - a[0]).slice(KEEP)) await fsp.rm(path.join(dir, n), { force: true });
 }
 
-// The Tools menu: Quill, Sumbook and Stage Tools (src/Quill.tsx, src/Sumbook.tsx, src/Stage.tsx).
-const TOOLS = { word: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]], grid: [["Why Is This Number?", "why"], ["Rules to Keep", "rules"], ["Try in a Draft…", "draft"], ["Receipts to Rows…", "receipts"]], deck: [["Who Sees What", "who"], ["Languages", "langs"], ["Talk Time", "talk"], ["Small Text", "small"]] };
+// The Tools menu: Quill, Sumbook, Stage and Blueprint Tools (src/Quill.tsx, src/Sumbook.tsx, src/Stage.tsx, src/Blueprint.tsx).
+const TOOLS = { word: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]], grid: [["Why Is This Number?", "why"], ["Rules to Keep", "rules"], ["Try in a Draft…", "draft"], ["Receipts to Rows…", "receipts"]], deck: [["Who Sees What", "who"], ["Languages", "langs"], ["Talk Time", "talk"], ["Small Text", "small"]], diagram: [["Run the Process", "run"], ["Compare Versions…", "versions"], ["Floor Plan in 3D", "floor"]] };
 
 // ---- Paragraph History (Quill) ----
 // Each kept save of a document as its paragraphs' text, one file for each document, only on this computer. A text that is in many
