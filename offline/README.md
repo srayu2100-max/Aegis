@@ -28,6 +28,20 @@ window is left or closed, the file itself is saved, for every document open in t
 is kept inside the app and offered back after a crash. Before an app first writes over a file, the file as it was is kept
 (File › Show Earlier Versions, the last 60). A Visio drawing made elsewhere is only written over after the person saves it.
 
+**One sign-in.** The first app that needs Talio holds the Talio window; the others hand it their documents through the folder they
+share (`Aegis Link`). Closing that window hides it, so the sign-in lasts by Talio's own rules (20 minutes without use, 8 hours), until
+Paperless › Sign Out of Talio, or until the app that holds it closes. The Paperless menu says who is signed in. Only that name is
+written to the disk.
+
+**Quill Tools** (the button at the bottom right, or the Tools menu; `src/Quill.tsx`, tested by `node --experimental-strip-types
+offline/test-quill.mjs`):
+- *Build from Questions*: `{{Client name}}`, `{{Price: money USD}}`, `{{Price in words}}`, `[[If Deposit]] … [[Otherwise]] … [[End]]`.
+  The answers make a finished document in a new window.
+- *Check Details*: amounts, words and figures, dates, names, table totals and references that don't agree.
+- *Two Languages*: two documents paragraph beside paragraph, with what is missing or has other numbers coloured. It doesn't translate.
+- *Paragraph History*: each paragraph at each save on this computer (`Paragraph history` in Quill's settings folder, text only, the last
+  400 saves), and one paragraph put back.
+
 **Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
 font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
 cell in its own font and keeps the font's name in the file.

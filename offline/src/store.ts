@@ -27,6 +27,7 @@ export async function saveDoc(file, { folder = "", mode = "replace" }: any = {})
   const name = cleanName(file.name) || "file", key = name.toLowerCase(), ask = mode === "replace" && unsure.has(key);
   const r = await A.save({ name, folder: String(folder || ""), mode, ask, bytes: new Uint8Array(await file.arrayBuffer()) });
   if (!r) throw new Error(`${name} wasn't saved.`); if (ask) unsure.delete(key); if (mode === "replace" || ask) places.set(r.name.toLowerCase(), { kind: "docs", folder: r.folder, name: r.name }); else placeAt(r.name, r.folder); refresh();
+  if ((window as any).__saved) file.arrayBuffer().then(b => (window as any).__saved(r.name, r.folder, new Uint8Array(b))); // Paragraph History (Quill.tsx)
   return { id: `${r.folder}/${r.name}`, ...r, size: file.size, renamed: r.name !== name };
 }
 export async function loadDoc(d) { return new File([await A.read({ name: d.name, folder: d.folder || "" })], d.name, { type: typeOf(d.name) }); }
