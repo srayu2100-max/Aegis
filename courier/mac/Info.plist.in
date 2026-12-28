@@ -24,6 +24,7 @@
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict><key>CFBundleTypeName</key><string>Outlook Data File</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>pst</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Outlook Message</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>msg</string></array></dict>
     <dict><key>CFBundleTypeName</key><string>Mailbox File</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>mbox</string><string>mbx</string></array></dict>
     <dict><key>CFBundleTypeName</key><string>Mail Message</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.apple.mail.email</string><string>public.email-message</string></array></dict>
     <dict><key>CFBundleTypeName</key><string>Calendar File</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.apple.ical.ics</string><string>public.calendar-event</string></array></dict>
