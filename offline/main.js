@@ -103,6 +103,9 @@ async function keepEarlier(file) {
   for (const [, n] of all.sort((a, b) => b[0] - a[0]).slice(KEEP)) await fsp.rm(path.join(dir, n), { force: true });
 }
 
+// The Tools menu: Quill Tools and Sumbook Tools (src/Quill.tsx, src/Sumbook.tsx).
+const TOOLS = { word: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]], grid: [["Why Is This Number?", "why"], ["Rules to Keep", "rules"], ["Try in a Draft…", "draft"], ["Receipts to Rows…", "receipts"]] };
+
 // ---- Paragraph History (Quill) ----
 // Each kept save of a document as its paragraphs' text, one file for each document, only on this computer. A text that is in many
 // saves is kept once. The oldest saves go first when there are more than SNAPS, or when the file is larger than HIST_MAX.
@@ -121,6 +124,10 @@ const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(pa
 const agreed = new Set();
 const bytesOf = (b) => { if (b instanceof Uint8Array) return b; if (b instanceof ArrayBuffer) return new Uint8Array(b); throw new Error("Nothing to save."); };
 
+// A window behind another one is put to sleep by the computer, and its engine then doesn't answer. While Sumbook compares a draft with its
+// workbook, or puts its changes in, this app's windows are kept awake: for a minute at most after the last call.
+let sleepAgain = 0; const awake = (on) => { clearTimeout(sleepAgain); for (const w of wins.values()) if (!w.win.isDestroyed()) w.win.webContents.setBackgroundThrottling(!on); if (on) sleepAgain = setTimeout(() => awake(false), 60000); };
+ipcMain.handle("aegis:awake", (e, on) => { of(e); if (ME.k === "grid") awake(!!on); });
 ipcMain.handle("aegis:history-add", async (e, d) => { of(e); if (ME.k !== "word" || !d || !Array.isArray(d.paras) || d.paras.length > 60000) return; const file = placeOf(d); if (fs.existsSync(file)) await histAdd(file, d.paras.map(t => String(t).slice(0, 20000))); });
 ipcMain.handle("aegis:history", async (e, d) => { of(e); const h = await histRead(placeOf(d)); return h.saves.map(s => ({ at: s.at, paras: s.p.map(i => String(h.texts[i] ?? "")) })); });
 ipcMain.handle("aegis:list", (e) => { of(e); return list(); });
@@ -272,7 +279,7 @@ function menu() {
     { role: "editMenu" },
     { label: "Apps", submenu: ME.apps.map(a => a.k === ME.k ? { label: a.name, type: "checkbox", checked: true, enabled: false } : { label: a.name, click: async () => { const w = focused(); if (!await openIn(a.k)) offerApp(a, w ? w.win : undefined); } }) },
     { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }).concat({ type: "separator" }, who ? [{ label: `Connected as ${who}`, enabled: false }, { label: "Open Talio", click: talioSignIn }, { label: "Sign Out of Talio", click: () => talio ? talioOut() : leaveJob("sign-out") }] : [{ label: "Sign In to Talio…", click: talioSignIn }]) },
-    ...(ME.k === "word" ? [{ label: "Tools", submenu: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]].map(([label, t]) => ({ label, click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:tool", t); } })) }] : []),
+    ...(TOOLS[ME.k] ? [{ label: "Tools", submenu: TOOLS[ME.k].map(([label, t]) => ({ label, click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:tool", t); } })) }] : []),
     { label: "View", submenu: [{ role: "togglefullscreen" }] }, { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { label: "Side by Side", click: () => tile(true) }, { label: "Arrange All", click: () => tile(false) }, ...(mac ? [{ type: "separator" }, { role: "front" }] : [])] },
     { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in once for all the Aegis apps. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
   ]));

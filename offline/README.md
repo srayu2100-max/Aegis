@@ -42,6 +42,20 @@ offline/test-quill.mjs`):
 - *Paragraph History*: each paragraph at each save on this computer (`Paragraph history` in Quill's settings folder, text only, the last
   400 saves), and one paragraph put back.
 
+**Sumbook Tools** (the button at the bottom right, or the Tools menu; `src/Sumbook.tsx`, tested by `node --experimental-strip-types
+offline/test-sumbook.mjs`):
+- *Why Is This Number?*: what the chosen cell's formula does in plain words, the cells its amount is made of with their shares, and the
+  same followed down to the first cells. For an error: the cell where it starts, and why (`src/why.ts`, `src/formula.ts`). Shares are shown
+  only when they add up to the cell. Tables written as `Table1[Price]`, spills and arrays aren't put into words yet.
+- *Rules to Keep*: what must stay true (two amounts the same, at least, at most, filled in, nothing twice, stays as it is). Kept in the
+  workbook as ordinary formulas on a hidden sheet, `Sumbook Rules` (`src/rules.ts`), and looked at after each change.
+- *Try in a Draft*: a copy in a new window; then every cell that differs, with the ones changed on both sides marked, and the chosen ones
+  brought in (`src/draft.ts`). The draft must be open in a window. What the workbook held when the draft was made is kept in the app. Rows
+  added or taken out are found; colours, widths, charts and pictures don't come in. `aegis:awake` keeps a window that is behind another one
+  answering meanwhile.
+- *Receipts to Rows*: many photos, scans and PDFs read on the computer by the OCRX reader, looked at by a person, then put in as rows
+  (`src/receipt.ts`). `stage.mjs` gives Sumbook the readers for the languages it offers: about 85 MB.
+
 **Fonts.** Quill and Stage use the fonts of the computer: a document's own fonts load before it opens, the others follow for the
 font list (`src/fonts.ts`). Lao is built in and Thai comes with the apps. Sumbook's engine can't take fonts yet: it shows every
 cell in its own font and keeps the font's name in the file.
