@@ -1,0 +1,12 @@
+// Checks how Netprint reads what the computer says about its network. On a Mac or Windows PC it also asks the computer itself, but
+// pings nothing except the computer.  node offline/test-netlook.mjs
+import assert from "assert"; import { createRequire } from "module"; const L = createRequire(import.meta.url)("./netlook.js"), eq = assert.deepStrictEqual, m = (t) => [...L.neighbours(t)];
+eq(m("? (192.168.1.1) at 0:1a:2b:3c:4d:5e on en0 ifscope [ethernet]\n? (192.168.1.7) at (incomplete) on en0\n? (224.0.0.251) at 1:0:5e:0:0:fb on en0"), [["192.168.1.1", "00:1A:2B:3C:4D:5E"]]);
+eq(m("\r\nInterface: 192.168.1.20 --- 0x5\r\n  Internet Address      Physical Address      Type\r\n  192.168.1.1           00-1a-2b-3c-4d-5e     dynamic\r\n  192.168.1.255         ff-ff-ff-ff-ff-ff     static\r\n"), [["192.168.1.1", "00:1A:2B:3C:4D:5E"]]);
+eq(m("10.0.0.1 dev eth0 lladdr 00:1a:2b:3c:4d:5e REACHABLE\n10.0.0.9 dev eth0 FAILED"), [["10.0.0.1", "00:1A:2B:3C:4D:5E"]]);
+eq(L.gatewayIn("   route to: default\n    gateway: 192.168.1.1\n  interface: en0", "darwin"), "192.168.1.1"); eq(L.gatewayIn("          0.0.0.0          0.0.0.0      192.168.1.1     192.168.1.20     25", "win32"), "192.168.1.1"); eq(L.gatewayIn("default via 10.0.0.1 dev eth0", "linux"), "10.0.0.1");
+const I = (address, netmask, x = {}) => ({ address, netmask, family: "IPv4", internal: false, mac: "00:1a:2b:3c:4d:5e", ...x }), one = (i) => L.nets({ e: [i] }).map(n => [n.cidr, n.prefix, n.count]);
+eq(one(I("192.168.1.20", "255.255.255.0")), [["192.168.1.0/24", 24, 254]]); eq(one(I("10.1.2.3", "255.0.0.0")), [["10.1.2.0/24", 8, 254]]); eq(one(I("10.1.2.3", "255.255.252.0")), [["10.1.0.0/22", 22, 1022]]); eq(one(I("203.0.113.5", "255.255.255.0")), []); eq(one(I("127.0.0.1", "255.0.0.0", { internal: true })), []);
+eq([L.makerOf("00:00:0C:12:34:56"), L.makerOf("02:11:22:33:44:55"), L.makerOf("")].map(x => /cisco/i.test(x) ? "cisco" : x), ["cisco", "a private address", ""]);
+if (process.platform !== "linux") { const n = L.nets(), r = await L.look({ ...(n[0] || { name: "none", mac: "" }), ip: "127.0.0.2", base: "127.0.0.0", cidr: "127.0.0.0/31", prefix: 24, looked: 31, count: 1 }); console.log(process.platform, "networks", n.length, "gateway", r.gateway ? "found" : "none", "pings itself", r.hosts.some(h => h.ip === "127.0.0.1" && h.ping)); assert(r.hosts.some(h => h.ip === "127.0.0.1" && h.ping), "a ping to this computer is understood"); assert(r.gateway, "the gateway is read"); }
+console.log("Netprint's look at the network: all checks passed");

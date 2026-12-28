@@ -93,7 +93,7 @@ const EDIT = [
   ["pdf/CraftHost.tsx", `takeOrigin(origin.current); try { const g = k === "grid"`, `takeOrigin(origin.current); if (k === "word" || k === "deck") await (window as any).__fontsFirst(o.buf); try { const g = k === "grid"`],
   ["pdf/CraftHost.tsx", `if (!(o && o.buf) && k !== "pdf") (tab`, `if (!(o && o.buf)) (tab`],
   ["pdf/CraftHost.tsx", `if (k === "pdf") return; const t = setInterval(async () => { if (!dirtyRef.current`, `if (S.offlineApp) return; const t = setInterval(async () => { if (!dirtyRef.current`],
-  ["pdf/CraftHost.tsx", `tab.api.discard = () => { dropDraft(dk); };`, `tab.api.discard = () => { dropDraft(dk); dropAll.current(); }; tab.api.more = () => moreRef.current(); tab.api.auto = (force) => autoSaveRef.current(force);`],
+  ["pdf/CraftHost.tsx", `tab.api.discard = () => { dropDraft(dk); };`, `tab.api.discard = () => { dropDraft(dk); dropAll.current(); }; tab.api.more = () => moreRef.current(); tab.api.notSaved = () => notSaved.current(); tab.api.auto = (force) => autoSaveRef.current(force);`],
   ["pdf/CraftHost.tsx", `if (!dirtyRef.current && k !== "pdf") return savedHook();`, `await new Promise(z => setTimeout(z, 120)); if (!dirtyRef.current && !engDirty.current && k !== "pdf") return savedHook();`], // an edit made just before Save
   ["pdf/CraftHost.tsx", `onClose={(msg, saved, to) => { setSaveReq(null); if (msg) setNote(msg);`, `onClose={(msg, saved, to) => { const au = saveReq.auto; setSaveReq(null); if (msg && !au) setNote(msg);`],
   ["pdf/CraftHost.tsx", `unsaved.current = !saved; if (saved) setDirty(false); else setDirty(true);`, `unsaved.current = !saved; if (saved) setDirty(engDirty.current); else setDirty(true); if (au) { if (saved) activeKey().then(x => { if (to && x && saveReq.asName !== saveReq.name) homes.current.set(x, { was: saveReq.name, to: { ...to } }); kept.current.delete(x); dropDraft(dkOf(x)); }); au(saved ? true : "again"); return; } if (saved && to) nameIt(to, saveReq.name);`],
@@ -106,6 +106,10 @@ const EDIT = [
   // the file AutoSave may write to, which is only ever a drawing these apps made or the person has saved here.
   ["diagram/DiagramCraft.tsx", `localStorage.setItem(DRAFT, JSON.stringify({ v: 2, name, theme, pages }));`, `(window as any).__keep(name, { v: 2, name, theme, pages });`],
   ["netcraft/NetCraft.tsx", `localStorage.setItem(DRAFT, JSON.stringify(net));`, `(window as any).__keep(net.name, net);`],
+  // Netprint Tools (src/Netprint.tsx) read the network, open another version of it to compare, and draw what the person asks for.
+  ["netcraft/NetCraft.tsx", `dt.api.talio = (a) => office.run(a); });`, `dt.api.talio = (a) => office.run(a); dt.api.draw = () => ({ net, change, read: readNet, setView, gallery, side: nhR, setSide: setNhR, fit: () => rfi.current && rfi.current.fitView({ padding: .12, maxZoom: 1.1, duration: 250 }) }); });`],
+  // Blueprint Tools (src/Blueprint.tsx) read the drawing and write shape data into it.
+  ["diagram/DiagramCraft.tsx", `dt.api.talio = (a) => office.run(a); });`, `dt.api.talio = (a) => office.run(a); dt.api.draw = () => ({ name, pages, cur: curRef.current, setPages, setCur, snapshot, rf }); });`],
   ["diagram/DiagramCraft.tsx", `setName(b2); savedAs.current = b2;`, `setName(b2); savedAs.current = b2; if (dt) dt.src = fn;`],
   ["netcraft/NetCraft.tsx", `setDocName(fn); setDirty(false);`, `setDocName(fn); setDirty(false); if (dt) dt.src = fn;`],
   ["diagram/DiagramCraft.tsx", `const openFile = async (f, from = null) => { setHome(from);`, `const openFile = async (f, from = null) => { if (dt && dt.booted && pages.some(p => p.nodes.length)) { setOpen(false); return (window as any).aegis.newWindow({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), ...(from ? { folder: from.folder || "" } : {}) }); } if (dt) { dt.booted = true; dt.src = ""; } setHome(from);`],

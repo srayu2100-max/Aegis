@@ -75,7 +75,8 @@ async function openIn(k, file = null, run = "") {
   const a = sister(k); if (!a) return false; let note = null;
   if (file && RUNS.includes(run)) { await fsp.mkdir(LINK, { recursive: true }); note = path.join(LINK, `${k}-${Date.now()}.json`); await fsp.writeFile(note, JSON.stringify({ file: path.resolve(file), run, at: Date.now() })); }
   const at = whereIs(a); let ok = false;
-  if (TEST_APPS) ok = !!at && await start(process.execPath, [...process.argv.slice(1).filter(x => x.startsWith("--")), at, ...(file ? [file] : [])]);
+  if (TEST_APPS && k === "mail") ok = !!at && await start(at, file ? [file] : []);
+  else if (TEST_APPS) ok = !!at && await start(process.execPath, [...process.argv.slice(1).filter(x => x.startsWith("--")), at, ...(file ? [file] : [])]);
   else if (MAC) ok = await new Promise(done => execFile("/usr/bin/open", [...(at ? ["-a", at] : ["-b", a.id]), ...(file ? [file] : [])], (e) => done(!e))); // -b finds an app kept somewhere else
   else if (at) ok = await start(at, file ? [file] : []);
   if (!ok && note) await fsp.rm(note, { force: true }); return ok;
@@ -103,6 +104,20 @@ async function keepEarlier(file) {
   for (const [, n] of all.sort((a, b) => b[0] - a[0]).slice(KEEP)) await fsp.rm(path.join(dir, n), { force: true });
 }
 
+// The Tools menu: Quill, Sumbook, Stage, Blueprint and Netprint Tools (src/Quill.tsx, src/Sumbook.tsx, src/Stage.tsx, src/Blueprint.tsx, src/Netprint.tsx).
+const TOOLS = { word: [["Build from Questions…", "build"], ["Check Details", "check"], ["Two Languages…", "two"], ["Paragraph History", "past"]], grid: [["Why Is This Number?", "why"], ["Rules to Keep", "rules"], ["Try in a Draft…", "draft"], ["Receipts to Rows…", "receipts"]], deck: [["Who Sees What", "who"], ["Languages", "langs"], ["Talk Time", "talk"], ["Small Text", "small"]], diagram: [["Run the Process", "run"], ["Compare Versions…", "versions"], ["Floor Plan in 3D", "floor"]], net: [["What If It Fails?", "fails"], ["Change Plan…", "plan"], ["Compare with the Real Network…", "real"]] };
+
+// ---- Paragraph History (Quill) ----
+// Each kept save of a document as its paragraphs' text, one file for each document, only on this computer. A text that is in many
+// saves is kept once. The oldest saves go first when there are more than SNAPS, or when the file is larger than HIST_MAX.
+const HIST = () => path.join(app.getPath("userData"), "Paragraph history"), SNAPS = 400, HIST_MAX = 12e6, histAt = (file) => path.join(HIST(), `${require("crypto").createHash("sha256").update(path.resolve(file)).digest("hex").slice(0, 40)}.json`);
+const histRead = async (file) => { try { const h = JSON.parse(await fsp.readFile(histAt(file), "utf8")); if (Array.isArray(h.texts) && Array.isArray(h.saves)) return h; } catch (e) {} return { file: path.resolve(file), texts: [], saves: [] }; };
+let histBusy = Promise.resolve();
+const histAdd = (file, paras) => (histBusy = histBusy.catch(() => {}).then(async () => { const h = await histRead(file), at = new Map(h.texts.map((t, i) => [t, i])), now = paras.map(t => { if (!at.has(t)) { at.set(t, h.texts.length); h.texts.push(t); } return at.get(t); }), last = h.saves[h.saves.length - 1];
+  if (last && last.p.length === now.length && last.p.every((x, i) => x === now[i])) return; h.saves.push({ at: Date.now(), p: now });
+  const pack = () => { const used = new Map(), texts = []; for (const s of h.saves) s.p = s.p.map(i => { if (!used.has(i)) { used.set(i, texts.length); texts.push(h.texts[i]); } return used.get(i); }); h.texts = texts; return JSON.stringify(h); };
+  if (h.saves.length > SNAPS) h.saves = h.saves.slice(-SNAPS); let j = pack(); while (j.length > HIST_MAX && h.saves.length > 1) { h.saves = h.saves.slice(Math.ceil(h.saves.length / 4)); j = pack(); } await put(histAt(file), j); }));
+
 const wins = new Map(); // webContents id -> { win, pending, dirty, name, closing }
 const of = (e) => { const w = wins.get(e.sender.id); if (!w || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).hostname !== HOST) throw new Error("Refused."); return w; };
 const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(path.dirname(file)), bytes: await fsp.readFile(file), run: await takeRun(file) });
@@ -110,6 +125,21 @@ const readFor = async (file) => ({ name: path.basename(file), folder: labelOf(pa
 const agreed = new Set();
 const bytesOf = (b) => { if (b instanceof Uint8Array) return b; if (b instanceof ArrayBuffer) return new Uint8Array(b); throw new Error("Nothing to save."); };
 
+// Netprint looks at the network this computer is on (netlook.js): only a network of this computer, only after the person has said yes to
+// this very look in the computer's own window, and one look at a time. The page can't choose what is looked at beyond that.
+let looking = null; const TEST_LOOK = !app.isPackaged && process.env.AEGIS_TEST_LOOK;
+ipcMain.handle("aegis:nets", (e) => { of(e); if (ME.k !== "net") return []; return TEST_LOOK ? [JSON.parse(fs.readFileSync(TEST_LOOK, "utf8")).net] : require("./netlook.js").nets(); });
+ipcMain.handle("aegis:look", async (e, cidr) => { const w = of(e); if (ME.k !== "net") throw new Error("Refused."); if (looking) throw new Error("Netprint is already looking. Wait until it is done."); if (TEST_LOOK) return JSON.parse(fs.readFileSync(TEST_LOOK, "utf8"));
+  const NL = require("./netlook.js"), n = NL.nets().find(x => x.cidr === cidr); if (!n) throw new Error("This computer isn't on that network any more."); const me = looking = { stop: false };
+  try { const r = await dialog.showMessageBox(w.win, { type: "question", buttons: ["Look at it", "Cancel"], defaultId: 1, cancelId: 1, message: `Look at the network ${n.cidr}?`, detail: `Netprint sends one ping to each of its ${n.count.toLocaleString("en-US")} addresses (${n.name}), and reads the names and makers of what answers. It changes nothing, and what it finds stays on this computer.\n\nOnly do this on a network you may look at. Some companies see it in their security logs.` }); if (r.response !== 0) return null;
+    let last = 0; return await NL.look(n, (a, b) => { if (Date.now() - last > 150 && !w.win.isDestroyed()) { last = Date.now(); w.win.webContents.send("aegis:look", [a, b]); } }, () => me.stop || w.win.isDestroyed()); } finally { looking = null; } });
+ipcMain.handle("aegis:look-stop", (e) => { of(e); if (looking) looking.stop = true; });
+// A window behind another one is put to sleep by the computer, and its engine then doesn't answer. While Sumbook compares a draft with its
+// workbook, or puts its changes in, this app's windows are kept awake: for a minute at most after the last call.
+let sleepAgain = 0; const awake = (on) => { clearTimeout(sleepAgain); for (const w of wins.values()) if (!w.win.isDestroyed()) w.win.webContents.setBackgroundThrottling(!on); if (on) sleepAgain = setTimeout(() => awake(false), 60000); };
+ipcMain.handle("aegis:awake", (e, on) => { of(e); if (ME.k === "grid") awake(!!on); });
+ipcMain.handle("aegis:history-add", async (e, d) => { of(e); if (ME.k !== "word" || !d || !Array.isArray(d.paras) || d.paras.length > 60000) return; const file = placeOf(d); if (fs.existsSync(file)) await histAdd(file, d.paras.map(t => String(t).slice(0, 20000))); });
+ipcMain.handle("aegis:history", async (e, d) => { of(e); const h = await histRead(placeOf(d)); return h.saves.map(s => ({ at: s.at, paras: s.p.map(i => String(h.texts[i] ?? "")) })); });
 ipcMain.handle("aegis:list", (e) => { of(e); return list(); });
 ipcMain.handle("aegis:names", async (e, folder) => { of(e); const d = dirOf(folder); return (await fsp.readdir(d).catch(() => [])).filter(n => !n.startsWith(".") && !agreed.has(path.join(d, n))); });
 ipcMain.handle("aegis:read", async (e, d) => { of(e); return fsp.readFile(path.join(dirOf(d.folder), clean(d.name))); });
@@ -125,6 +155,7 @@ ipcMain.handle("aegis:save", async (e, { name, folder, mode, bytes, ask }) => { 
   return { name: path.basename(file), folder: labelOf(path.dirname(file)), replaced: was }; });
 ipcMain.handle("aegis:folder", async (e) => { const w = of(e), r = await dialog.showOpenDialog(w.win, { title: "Save in", defaultPath: home(), properties: ["openDirectory", "createDirectory"] }); return r.canceled || !r.filePaths[0] ? null : labelOf(r.filePaths[0]); });
 // The computer's own Save window, for a file that has no place yet. Answers the name (without its ending) and the folder.
+const placeOf = (d) => { const n = clean(d.name), k = `${d.folder || ""}/${n}`.toLowerCase(); return redirect.get(k) || path.join(dirOf(d.folder), n); };
 ipcMain.handle("aegis:pick-save", async (e, { name, folder }) => { const w = of(e), n = clean(name) || "file", x = extOf(n); await fsp.mkdir(home(), { recursive: true });
   const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(dirOf(folder), n), filters: [{ name: x.toUpperCase(), extensions: [x] }] }); if (r.canceled || !r.filePath) return null;
   const file = extOf(r.filePath) === x ? r.filePath : `${r.filePath}.${x}`; if (file !== r.filePath && fs.existsSync(file)) { const q = await dialog.showMessageBox(w.win, { type: "warning", message: `Replace ${path.basename(file)}?`, buttons: ["Replace", "Cancel"], defaultId: 1, cancelId: 1, noLink: true }); if (q.response !== 0) return null; }
@@ -152,15 +183,38 @@ ipcMain.handle("aegis:other", async (e, f) => { of(e); if (!/\.(pdf|docx|xlsx|pp
 // ---- Talio ----
 // Paperless and email are Talio's. The Talio window has its own storage and only Talio's page; the person signs in there as
 // always, and the page takes the documents sent to it (talio-preload.js; Talio-Enterprise-Suite src/aegis/Link.tsx).
-let talio = null; // { win, jobs, hello }
+// One sign-in for all the apps: the first app that needs Talio holds the window, and the others leave their documents for it in the
+// folder the apps share. Closing the window only hides it, so the sign-in lasts by Talio's own rules (it signs out after 20 minutes
+// without use, and after 8 hours), until Paperless › Sign Out, or until the app that holds it closes. Nothing of the sign-in is
+// written to the disk or passed between the apps: only the name, to show who is signed in.
+let talio = null; // { win, jobs, hello, who }
+const HOLD = path.join(LINK, "talio.json"), JOBS = path.join(LINK, "Talio jobs"), alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const holder = () => { try { const h = JSON.parse(fs.readFileSync(HOLD, "utf8")); return h && h.pid !== process.pid && Date.now() - h.at < 9000 && alive(h.pid) ? h : null; } catch (e) { return null; } }; // another app that has the Talio window now
+let holding = null; const holdNow = () => { try { fs.writeFileSync(HOLD, JSON.stringify({ pid: process.pid, k: ME.k, at: Date.now(), who: (talio && talio.who) || "" })); } catch (e) {} };
+function hold() { if (holding) return; fs.mkdirSync(JOBS, { recursive: true }); holdNow(); let busy = false; holding = setInterval(async () => { holdNow(); if (busy || !talio) return; busy = true; try { await takeJobs(); } catch (e) {} busy = false; }, 1000); }
+function letGo() { if (!holding) return; clearInterval(holding); holding = null; try { if (JSON.parse(fs.readFileSync(HOLD, "utf8")).pid === process.pid) fs.rmSync(HOLD, { force: true }); } catch (e) {} }
+const signedInAs = () => { const h = talio ? talio : holder(); return (h && h.who) || ""; };
+// Documents another app left here. Each is a note and, beside it, the PDF; both go as soon as they are read. An old one is thrown away.
+async function takeJobs() { for (const n of (await fsp.readdir(JOBS).catch(() => [])).filter(n => /^[\w-]+\.json$/.test(n)).sort()) { const p = path.join(JOBS, n), pdf = p.replace(/\.json$/, ".pdf"); let j = null, bytes = null;
+    try { j = JSON.parse(await fsp.readFile(p, "utf8")); if (j.pdf) bytes = new Uint8Array(await fsp.readFile(pdf)); } catch (e) { j = null; } await fsp.rm(p, { force: true }); await fsp.rm(pdf, { force: true });
+    if (!j || Date.now() - j.at > 60000) continue; if (j.action === "sign-out") { talioOut(); continue; } showTalio(); if (j.action !== "sign-in") pushJob({ ...j.job, ...(bytes ? { bytes } : {}) }, j.from); } }
+async function leaveJob(action, job = {}) { const id = `${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`, p = path.join(JOBS, `${id}.json`), { bytes, ...rest } = job; await fsp.mkdir(JOBS, { recursive: true });
+  if (bytes) await fsp.writeFile(p.replace(/\.json$/, ".pdf"), bytes); await fsp.writeFile(`${p}.tmp`, JSON.stringify({ at: Date.now(), action, from: ME.name, pdf: !!bytes, job: rest })); await fsp.rename(`${p}.tmp`, p);
+  for (let i = 0; i < 40; i++) { await new Promise(z => setTimeout(z, 250)); if (!fs.existsSync(p)) return true; } await fsp.rm(p, { force: true }); await fsp.rm(p.replace(/\.json$/, ".pdf"), { force: true }); return false; }
+const showTalio = () => { const w = talio && talio.win; if (!w || w.isDestroyed()) return; if (w.isMinimized()) w.restore(); w.show(); w.focus(); if (MAC) app.focus({ steal: true }); else { w.setAlwaysOnTop(true); w.setAlwaysOnTop(false); } };
+const pushJob = (job, from = ME.name) => { talio.jobs.push({ id: `${Date.now()}`, from: String(from || "Aegis").slice(0, 40), ...job }); talio.win.webContents.send("talio:job"); };
+function talioOut() { const t = talio; if (!t) return; t.out = true; if (!t.win.isDestroyed()) t.win.destroy(); menu(); }
+async function talioSignIn() { if (!talio && holder() && await leaveJob("sign-in")) return; const t = talioWindow(); if (!await t.ready) { if (!t.win.isDestroyed() && talio === t) t.win.destroy(); const w = [...wins.values()][0]; dialog.showMessageBox(...(w ? [w.win] : []), { type: "info", message: "Talio couldn't be reached", detail: "Check the internet connection, then try again.", buttons: ["OK"] }); } }
 function talioWindow() {
-  if (talio && !talio.win.isDestroyed()) { if (talio.win.isMinimized()) talio.win.restore(); talio.win.show(); talio.win.focus(); return talio; }
+  if (talio && !talio.win.isDestroyed()) { showTalio(); return talio; }
   const ses = session.fromPartition("persist:talio"), OK = ["clipboard-sanitized-write", "fullscreen"], ours = (u, l = TALIO_HOSTS) => { try { const x = new URL(u); return (/^(https|wss):$/.test(x.protocol) || !!TALIO_TEST) && l.includes(x.hostname); } catch (e) { return false; } };
   ses.setProxy({ mode: "system" }).catch(() => {}); ses.setPermissionRequestHandler((_, p, done) => done(OK.includes(p))); ses.setPermissionCheckHandler((_, p) => OK.includes(p)); if (!MAC) ses.setSpellCheckerEnabled(false);
   ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*", "ftp://*/*"] }, (d, done) => done({ cancel: !ours(d.url) }));
   const win = new BrowserWindow({ width: 1320, height: 860, minWidth: 900, minHeight: 600, title: "Talio", icon: path.join(__dirname, "icon.png"), webPreferences: { session: ses, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, preload: path.join(__dirname, "talio-preload.js") } });
-  const t = talio = { win, jobs: [], hello: null }, page = (u) => ours(u, TALIO_HOSTS.slice(0, 1)), out = (u) => { if (/^(https?|mailto):/i.test(u)) shell.openExternal(u); };
-  t.ready = new Promise((ok) => { t.hello = ok; win.on("closed", () => { ok(false); if (talio === t) talio = null; if (quitting && !wins.size) app.quit(); }); });
+  const t = talio = { win, jobs: [], hello: null, who: "", out: false }; hold(); const page = (u) => ours(u, TALIO_HOSTS.slice(0, 1)), out = (u) => { if (/^(https?|mailto):/i.test(u)) shell.openExternal(u); };
+  t.ready = new Promise((ok) => { t.hello = ok; win.on("closed", () => { ok(false); if (talio === t) { talio = null; letGo(); if (!quitting) menu(); } if (quitting && !wins.size) app.quit(); }); });
+  // Closed by the person: hidden while somebody is signed in and this app has a document open, so the next one needs no new sign-in.
+  win.on("close", (e) => { if (t.out || quitting || !t.who || !wins.size) return; e.preventDefault(); win.hide(); });
   // An older Talio, no internet, or a page that isn't Talio: the documents wait in the folder instead (talioSend).
   win.webContents.on("did-fail-load", (e, code, why, url, main) => { if (main && code !== -3) t.hello(false); }); win.webContents.on("did-finish-load", () => setTimeout(() => t.hello(false), 12000)); setTimeout(() => t.hello(false), 60000);
   win.webContents.setWindowOpenHandler(({ url }) => { if (url === "about:blank" || url.startsWith("blob:")) return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { preload: undefined } } }; out(url); return { action: "deny" }; });
@@ -169,17 +223,28 @@ function talioWindow() {
 }
 const fromTalio = (e) => { const t = talio; if (!t || t.win.isDestroyed() || e.sender !== t.win.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame || new URL(e.senderFrame.url).hostname !== TALIO_HOSTS[0]) throw new Error("Refused."); return t; };
 ipcMain.on("talio:hello", (e) => { try { fromTalio(e).hello(true); } catch (x) {} });
+// Who is signed in, from Talio's own page (talio-preload.js): shown in the Paperless menu, never used to decide anything.
+ipcMain.on("talio:who", (e, who) => { try { const t = fromTalio(e), w = String(who || "").replace(/[\u0000-\u001f]/g, " ").slice(0, 80); if (w === t.who) return; t.who = w; holdNow(); menu(); if (!w && !t.win.isVisible()) { t.out = true; t.win.destroy(); } } catch (x) {} });
 ipcMain.handle("talio:next", (e) => fromTalio(e).jobs.shift() || null);
 // Answers true when Talio has the document (it opens once the person has signed in).
-async function talioSend(job) { const t = talioWindow(); if (!await t.ready) { if (!t.win.isDestroyed()) t.win.destroy(); return false; } t.jobs.push({ id: `${Date.now()}`, from: ME.name, ...job }); t.win.webContents.send("talio:job"); return true; }
+async function talioSend(job) { if (!talio && holder() && await leaveJob("job", job)) return true; const t = talioWindow(); if (!await t.ready) { if (!t.win.isDestroyed()) t.win.destroy(); return false; } pushJob(job); return true; }
 const ACTIONS = ["sign", "signOthers", "approve", "file"];
 ipcMain.handle("aegis:paperless", async (e, f) => { of(e); if (!f || !f.bytes) { if (await talioSend({ action: "requests" })) return { name: "", talio: true }; await shell.openExternal(TALIO); return { name: "" }; }
   const file = await keep(f, "Paperless"), name = path.basename(file); if (await talioSend({ action: ACTIONS.includes(f.action) ? f.action : "sign", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
   shell.showItemInFolder(file); await shell.openExternal(TALIO); return { name }; });
-// Email: the person's own mail program, or Talio's Mail Service, which can attach the PDF by itself.
+// Email: Courier, which takes a PDF only from COURIER_BOX (courier/courier.patch, files.rs aegis_box) and starts a message with
+// it; the person's own mail program; or Talio's Mail Service, which can attach the PDF by itself.
+const COURIER_BOX = path.join(LINK, "Email");
+async function toCourier(file) {
+  await fsp.mkdir(COURIER_BOX, { recursive: true }); const old = Date.now() - 86400000;
+  for (const n of await fsp.readdir(COURIER_BOX)) { const p = path.join(COURIER_BOX, n), s = await fsp.stat(p).catch(() => null); if (s && s.isFile() && s.mtimeMs < old) await fsp.rm(p, { force: true }); }
+  const to = path.join(COURIER_BOX, await free(COURIER_BOX, path.basename(file))); await fsp.writeFile(to, await fsp.readFile(file)); return openIn("mail", to);
+}
 ipcMain.handle("aegis:mail", async (e, f) => { const w = of(e), file = await keep(f), name = path.basename(file);
-  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: "Talio attaches the PDF for you (sign in, up to 1 MB). With your own mail program, you drag the PDF into the message.", buttons: ["Send with Talio", "Use My Mail Program", "Cancel"], defaultId: 0, cancelId: 2, noLink: true });
-  if (r.response === 2) return { name: "" }; if (r.response === 0 && await talioSend({ action: "email", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
+  const here = !!whereIs(sister("mail")), ways = [...(here ? ["Courier"] : []), "Send with Talio", "My Mail Program", "Cancel"];
+  const r = await dialog.showMessageBox(w.win, { type: "question", message: `Email ${name}`, detail: `${here ? "Courier and Talio attach" : "Talio attaches"} the PDF for you (Talio: sign in, up to 1 MB). With your own mail program, you drag the PDF into the message.`, buttons: ways, defaultId: 0, cancelId: ways.length - 1, noLink: true }), way = ways[r.response];
+  if (!way || way === "Cancel") return { name: "" }; if (way === "Courier" && await toCourier(file)) return { name, courier: true };
+  if (way === "Send with Talio" && await talioSend({ action: "email", name, bytes: bytesOf(f.bytes) })) return { name, talio: true };
   shell.showItemInFolder(file); await shell.openExternal(`mailto:?subject=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}`); return { name }; });
 // Sumbook › Send Emails: one to each row. Talio shows them and asks before anything goes.
 ipcMain.handle("aegis:mails", async (e, list) => { of(e); const l = (Array.isArray(list) ? list : []).slice(0, 500).map(x => ({ to: String(x.to || "").slice(0, 200), subject: String(x.subject || "").slice(0, 250), text: String(x.text || "").slice(0, 20000) })); return l.length ? talioSend({ action: "mails", list: l }) : false; });
@@ -212,7 +277,7 @@ function open(pending = null) {
   win.webContents.on("will-prevent-unload", (e) => { if (w.closing) e.preventDefault(); });
   win.on("close", (e) => { if (w.closing) return; e.preventDefault(); if (w.asking) return; w.asking = true; closeAsk(w).finally(() => { w.asking = false; }); });
   win.on("blur", () => { if (w.dirty && !w.asking && autosave() && !win.isDestroyed()) win.webContents.send("aegis:autosave-now"); });
-  win.on("closed", () => { wins.delete(id); if (quitting && !wins.size) app.quit(); });
+  win.on("closed", () => { wins.delete(id); if (!wins.size && talio && !talio.win.isVisible()) talioOut(); if (quitting && !wins.size) app.quit(); }); // the last document closed: a hidden sign-in doesn't stay behind
   win.loadURL(`https://${HOST}/index.html?app=${ME.k}`); return w;
 }
 async function openPath(file) {
@@ -222,8 +287,9 @@ async function openPath(file) {
 const openDialog = async () => { const r = await dialog.showOpenDialog({ title: `Open in ${ME.name}`, defaultPath: fs.existsSync(home()) ? home() : app.getPath("documents"), filters: [{ name: `${ME.name} files`, extensions: ME.ext }, { name: "All files", extensions: ["*"] }], properties: ["openFile", "multiSelections"] }); if (!r.canceled) for (const f of r.filePaths) await openPath(f); };
 const fromArgs = (argv) => argv.slice(1).filter(a => !a.startsWith("-") && ME.ext.includes(extOf(a)) && fs.existsSync(a));
 
+let menuWho = "";
 function menu() {
-  const mac = process.platform === "darwin", focused = () => { const f = BrowserWindow.getFocusedWindow(); return f && wins.get(f.webContents.id); };
+  const who = menuWho = signedInAs(), mac = process.platform === "darwin", focused = () => { const f = BrowserWindow.getFocusedWindow(); return f && wins.get(f.webContents.id); };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [{ label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => open() }, { label: "Open…", accelerator: "CmdOrCtrl+O", click: openDialog }, { label: "Save", accelerator: "CmdOrCtrl+S", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:save-now"); } },
@@ -231,14 +297,17 @@ function menu() {
       { type: "separator" }, { label: "Email as PDF…", click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", "pdf.email"); } }, { label: "Show the Documents › Aegis Folder", click: async () => { await fsp.mkdir(home(), { recursive: true }); shell.openPath(home()); } }, { type: "separator" }, { role: "close" }, ...(mac ? [] : [{ role: "quit" }])] },
     { role: "editMenu" },
     { label: "Apps", submenu: ME.apps.map(a => a.k === ME.k ? { label: a.name, type: "checkbox", checked: true, enabled: false } : { label: a.name, click: async () => { const w = focused(); if (!await openIn(a.k)) offerApp(a, w ? w.win : undefined); } }) },
-    { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }) },
+    { label: "Paperless", submenu: [["Sign Myself", "pl.signSelf"], ["Get Signatures…", "pl.signOthers"], ["Send to Approve…", "pl.approve"], ["File in Paperless…", "pl.file"], null, ["My Requests", "pl.requests"]].map(x => x ? { label: x[0], click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:talio", x[1]); } } : { type: "separator" }).concat({ type: "separator" }, who ? [{ label: `Connected as ${who}`, enabled: false }, { label: "Open Talio", click: talioSignIn }, { label: "Sign Out of Talio", click: () => talio ? talioOut() : leaveJob("sign-out") }] : [{ label: "Sign In to Talio…", click: talioSignIn }]) },
+    ...(TOOLS[ME.k] ? [{ label: "Tools", submenu: TOOLS[ME.k].map(([label, t]) => ({ label, click: () => { const w = focused(); if (w) w.win.webContents.send("aegis:tool", t); } })) }] : []),
     { label: "View", submenu: [{ role: "togglefullscreen" }] }, { label: "Window", role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { label: "Side by Side", click: () => tile(true) }, { label: "Arrange All", click: () => tile(false) }, ...(mac ? [{ type: "separator" }, { role: "front" }] : [])] },
-    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
+    { label: "Help", role: "help", submenu: [{ label: `About ${ME.name}`, click: () => dialog.showMessageBox({ type: "info", message: `${ME.name} ${ME.version}`, detail: `${ME.about}. Part of Aegis, by Talio.${ME.craft ? ` Based on ${ME.was} by the ArtCraft team (open source, MIT or Apache-2.0).` : ""}\n\nWorks without internet. Paperless and Talio's email open in a Talio window, where you sign in once for all the Aegis apps. Your files stay on this computer, in Documents › Aegis or where you opened them from.` }) }] },
   ]));
 }
 
 const tickAutosave = () => { const m = Menu.getApplicationMenu(), f = m && m.items.flatMap(i => i.submenu ? i.submenu.items : []).find(i => i.label === "AutoSave"), on = autosave(); if (f && f.checked !== on) { f.checked = on; for (const w of wins.values()) w.win.webContents.send("aegis:autosave", on); } };
-app.on("browser-window-focus", tickAutosave);
+app.on("browser-window-focus", () => { tickAutosave(); if (signedInAs() !== menuWho) menu(); });
+// Another app may have signed in or out since: looked at now and then, so the menu tells the truth.
+setInterval(() => { if (app.isReady() && !quitting && signedInAs() !== menuWho) menu(); }, 3000).unref();
 
 // This app's windows beside each other: the two used last, or all of them.
 function tile(two) {
@@ -251,6 +320,7 @@ app.on("open-file", (e, file) => { e.preventDefault(); if (app.isReady()) openPa
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on("second-instance", (_, argv) => { const l = fromArgs(argv); if (l.length) l.forEach(openPath); else open(); });
 app.on("before-quit", () => { quitting = true; });
+app.on("will-quit", letGo);
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.whenReady().then(async () => {
   protocol.handle("https", serve); protocol.handle("http", () => new Response("", { status: 503 }));

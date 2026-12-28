@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "name": "Courier",
+  "id": "cloud.talioenterprisesuite.courier",
+  "about": "Email, calendar and contacts, and saved mail files",
+  "engine": { "repo": "https://github.com/UCS-Care-Group/mailcraft", "tag": "v0.19.0", "commit": "04be4d35179ec6f015729dfd952b5d5ad43f08c3" }
+}
