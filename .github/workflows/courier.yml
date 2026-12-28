@@ -25,6 +25,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: bash courier/version.sh   # a changed Courier needs a higher version, or Horizon does not offer it
+        env: { TAG: "${{ github.event.release.tag_name }}" }
       - if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'courier-v')
         run: test "$TAG" = "courier-v$(python3 -c 'import json; print(json.load(open("courier/courier.json"))["version"])')" || { echo "::error::The release must be named courier-v and the version in courier/courier.json"; exit 1; }
         env: { TAG: "${{ github.event.release.tag_name }}" }

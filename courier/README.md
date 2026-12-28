@@ -24,7 +24,7 @@ bash courier/mac.sh /tmp/engine         # on a Mac, with Rust
 the PDF attached. Courier attaches a file handed to it only from their own folder (`Aegis Link/Email`), so a web link or another
 program can't make it attach anything else.
 
-Courier's files are on every release of the other apps (`offline-v…`). To release it by itself: raise `version` in `courier.json` on `main`, then publish a release named `courier-v` and that version.
+Courier's files are on every release of the other apps (`offline-v…`). Raise `version` in `courier.json` with every change to Courier: Horizon Browser offers an update only when that number goes up, and `version.sh` stops a release without it. To release it by itself: raise `version` in `courier.json` on `main`, then publish a release named `courier-v` and that version.
 
 ## Sign in with Microsoft and Google
 
