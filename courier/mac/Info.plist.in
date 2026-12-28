@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Courier</string>
+  <key>CFBundleName</key><string>Courier</string>
+  <key>CFBundleExecutable</key><string>Courier</string>
+  <key>CFBundleIconFile</key><string>Courier</string>
+  <key>CFBundleIdentifier</key><string>@ID@</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSRequiresAquaSystemAppearance</key><false/>
+  <key>NSHumanReadableCopyright</key><string>Talio. Based on MailCraft, © the MailCraft authors, MIT OR Apache-2.0.</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict><key>CFBundleURLName</key><string>Email Address URL</string><key>CFBundleURLSchemes</key><array><string>mailto</string></array></dict></array>
+  <!-- Offered in Open With for these; it never becomes what opens them unless the person chooses it. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict><key>CFBundleTypeName</key><string>Outlook Data File</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>pst</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Outlook Message</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>msg</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Mailbox File</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>mbox</string><string>mbx</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Mail Message</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.apple.mail.email</string><string>public.email-message</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Calendar File</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.apple.ical.ics</string><string>public.calendar-event</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Contact Card</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.vcard</string></array></dict>
+  </array>
+</dict>
+</plist>
