@@ -40,7 +40,7 @@ async function serve(req) {
 // ---- files ----
 const clean = (n) => String(n || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/^\.+|[. ]+$/g, "").trim().slice(0, 140);
 // Folder labels for files opened from outside Documents/Aegis: label -> real folder. Only this process adds them.
-const outside = new Map(), redirect = new Map();
+const outside = new Map(), redirect = new Map(), inOld = (file) => path.resolve(file).startsWith(path.resolve(home()) + path.sep);
 function labelOf(dir) {
   if (path.resolve(dir) === path.resolve(home())) return "";
   if (path.resolve(path.dirname(dir)) === path.resolve(home())) return path.basename(dir);
@@ -166,11 +166,13 @@ ipcMain.handle("aegis:read", async (e, d) => { of(e); return fsp.readFile(path.j
 ipcMain.handle("aegis:trash", async (e, d) => { of(e); await shell.trashItem(path.join(dirOf(d.folder), clean(d.name))); });
 // ask: the page can't tell which file this is (another file of the same name was opened inside the app), so ask where.
 ipcMain.handle("aegis:save", async (e, { name, folder, mode, bytes, ask }) => { const w = of(e), data = bytesOf(bytes), n = clean(name) || "file", key = `${folder || ""}/${n}`.toLowerCase();
-  let file = path.join(dirOf(folder), n);
-  if (ask) { file = await askWhere(w, n, askedDir(folder)); if (!file) return null; redirect.set(key, file); }
-  else if (agreed.delete(file)) { /* chosen in the Save window */ }
+  let file = path.join(dirOf(folder), n), picked = false;
+  if (ask) { file = await askWhere(w, n, askedDir(folder)); if (!file) return null; redirect.set(key, file); picked = true; }
+  else if (agreed.delete(file)) picked = true; // chosen in the Save window
   else if (mode === "unique") file = path.join(path.dirname(file), await free(path.dirname(file), n));
   else if (redirect.has(key)) file = redirect.get(key);
+  // The last word: nothing new goes into Documents/Aegis unless the person has just picked it in the Save window.
+  if (!picked && inOld(file) && (mode === "unique" || !fs.existsSync(file))) { file = await askWhere(w, n, ""); if (!file) return null; redirect.set(key, file); }
   const was = fs.existsSync(file); await keepEarlier(file); await put(file, data); used(file);
   return { name: path.basename(file), folder: labelOf(path.dirname(file)), at: placeName(file), replaced: was }; });
 // The computer's own Save window, for a file that has no place yet. Answers the name (without its ending) and the folder.
