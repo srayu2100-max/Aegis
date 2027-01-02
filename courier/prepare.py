@@ -32,7 +32,7 @@ def sub(f, a, b, count=1):
     open(f, "w", encoding="utf-8").write(s)
 old = re.search(r'^version = "([^"]+)"', open("Cargo.toml").read(), re.M).group(1)
 sub("Cargo.toml", rf'^version = "{re.escape(old)}"', f'version = "{C["version"]}"')
-sub("Cargo.toml", r'^repository = .*', 'repository = "https://github.com/srayu2100-max/DeskSpace"')
+sub("Cargo.toml", r'^repository = .*', 'repository = "https://github.com/srayu2100-max/Aegis"')
 lock = open("Cargo.lock").read(); lock, k = re.subn(rf'(name = "(?:mailcraft[^"]*|xtask)"\nversion = )"{re.escape(old)}"', rf'\1"{C["version"]}"', lock); open("Cargo.lock", "w").write(lock); print(k, "versions")
 sub("apps/mailcraft/build.rs", r'"Courier contributors"', '"Talio"'); sub("apps/mailcraft/build.rs", r'"mailcraft\.exe"', '"Courier.exe"'); sub("apps/mailcraft/build.rs", r'"InternalName", "mailcraft"', '"InternalName", "Courier"')
 sub("apps/mailcraft/build.rs", r'Copyright \(c\) the Courier authors\. MIT OR Apache-2\.0\.', "Talio. Based on MailCraft, copyright (c) the MailCraft authors, MIT OR Apache-2.0.")
