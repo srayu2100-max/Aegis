@@ -94,7 +94,7 @@ async function takeRun(file) {
     try { const x = JSON.parse(await fsp.readFile(p, "utf8")), old = Date.now() - x.at > 180000, mine = x.file === path.resolve(file); if (mine && !old && RUNS.includes(x.run)) run = x.run; if (mine || old) await fsp.rm(p, { force: true }); } catch (e) {} }
   return run;
 }
-const GET = "https://github.com/srayu2100-max/Aegis/releases";
+const GET = "https://github.com/srayu2100-max/DeskSpace/releases";
 async function offerApp(a, win) { const r = await dialog.showMessageBox(win, { type: "info", message: `${a.name} isn't installed on this ${COMPUTER}`, detail: `Install it once and the Aegis apps open each other's files.`, buttons: [`Get ${a.name}`, "Not Now"], defaultId: 0, cancelId: 1, noLink: true }); if (r.response === 0) shell.openExternal(GET); }
 
 // ---- AutoSave (on unless the person turns it off; one setting for all the apps) and earlier versions ----

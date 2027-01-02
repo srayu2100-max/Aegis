@@ -1,6 +1,6 @@
 # Aegis for Windows and Mac
 
-Aegis was called Talio Secure Office until 26 December 2026. The repository keeps its old name; the app, its installers and its window are called Aegis.
+Aegis was called Talio Secure Office until 26 December 2026. The repository is called DeskSpace since January 2027 (it was Aegis); the app, its installers and its window are still called Aegis.
 
 Aegis (PDF, Quill, Sumbook, Stage, Courier, Blueprint, Netprint, OCRX,
 Document Suitcase and Workspace) as a desktop app. Built with free, open-source tools only:
