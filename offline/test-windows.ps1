@@ -1,7 +1,7 @@
 # On Windows: Quill installed over WordCraft 1.0.1 takes its place, keeps its settings, starts, and comes off again.  test-windows.ps1 <folder with the installers>
 param($files); $ErrorActionPreference = "Stop"; function Need($ok, $why) { if (-not $ok) { throw $why }; "ok  $why" }
 $root = "$env:LOCALAPPDATA\Programs\Aegis"; $keep = "$env:APPDATA\Aegis WordCraft\keep.txt"
-gh release download offline-v1.0.1 --repo srayu2100-max/Aegis --pattern "WordCraft-1.0.1-Windows-Setup.exe" --dir old
+gh release download offline-v1.0.1 --repo srayu2100-max/DeskSpace --pattern "WordCraft-1.0.1-Windows-Setup.exe" --dir old
 Start-Process old\WordCraft-1.0.1-Windows-Setup.exe -ArgumentList "/S" -Wait; Need (Test-Path "$root\WordCraft\WordCraft.exe") "WordCraft 1.0.1 is installed"
 New-Item -Force -ItemType Directory (Split-Path $keep) | Out-Null; "settings" | Set-Content $keep
 Start-Process (Get-Item "$files\Quill-*-Windows-Setup.exe").FullName -ArgumentList "/S" -Wait; Start-Sleep 15
